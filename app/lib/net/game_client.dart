@@ -1,0 +1,208 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import '../vision/color_math.dart';
+import 'models.dart';
+
+/// Something that happened in the room, for sounds, buzzes and flashes.
+sealed class GameEvent {}
+
+class TaggedEvent extends GameEvent {
+  TaggedEvent(this.shooterId, this.targetId, this.frozen, this.targetShield);
+  final String shooterId;
+  final String targetId;
+  final bool frozen;
+  final int targetShield;
+}
+
+class StartedEvent extends GameEvent {}
+
+class EndedEvent extends GameEvent {}
+
+class DeniedEvent extends GameEvent {
+  DeniedEvent(this.action, this.reason);
+  final String action;
+  final String reason;
+}
+
+/// Talks to the LensTag server over one WebSocket. See server/PROTOCOL.md.
+class GameClient extends ChangeNotifier {
+  WebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _sub;
+  String serverUrl = '';
+
+  String? playerId;
+  String? _token;
+  String? code;
+  RoomState? room;
+  bool connected = false;
+  bool _leaving = false;
+  int _retries = 0;
+
+  final _events = StreamController<GameEvent>.broadcast();
+  Stream<GameEvent> get events => _events.stream;
+
+  final _waiters = <({bool Function(Map<String, dynamic>) match, Completer<Map<String, dynamic>> done})>[];
+
+  PlayerState? get me => playerId == null ? null : room?.player(playerId!);
+  bool get isHost => room != null && room!.hostId == playerId;
+
+  Future<void> connect(String url) async {
+    serverUrl = url;
+    await _sub?.cancel();
+    final ch = WebSocketChannel.connect(Uri.parse(url));
+    await ch.ready.timeout(const Duration(seconds: 5));
+    _channel = ch;
+    connected = true;
+    _sub = ch.stream.listen(
+      _onMessage,
+      onDone: _onDrop,
+      onError: (_) => _onDrop(),
+    );
+    notifyListeners();
+  }
+
+  /// Hosts a new room. Returns null on success, or a reason to show.
+  Future<String?> create(String name) => _enter({'t': 'create', 'name': name});
+
+  Future<String?> join(String roomCode, String name) =>
+      _enter({'t': 'join', 'code': roomCode.trim().toUpperCase(), 'name': name});
+
+  Future<String?> _enter(Map<String, dynamic> msg) async {
+    final reply = await _ask(msg, (m) => m['t'] == 'welcome' || m['t'] == 'denied');
+    if (reply == null) return 'No answer from the server.';
+    if (reply['t'] == 'denied') return reasonText(reply['reason'] as String);
+    return null;
+  }
+
+  Future<String?> setTeam(String team) => _simple({'t': 'team', 'team': team});
+  Future<String?> setColor(Hsv c) => _simple({'t': 'color', ...c.toJson()});
+  Future<String?> start() => _simple({'t': 'start'}, ok: 'started');
+  void reload() => _send({'t': 'reload'});
+
+  /// Asks the server for a pulse. Returns its id, or null if refused.
+  Future<int?> fire() async {
+    final reply = await _ask(
+      {'t': 'fire'},
+      (m) => m['t'] == 'fired' || (m['t'] == 'denied' && m['action'] == 'fire'),
+      timeout: const Duration(seconds: 1),
+    );
+    if (reply == null || reply['t'] != 'fired') return null;
+    return (reply['pulseId'] as num).toInt();
+  }
+
+  void claimHit(int pulseId, String targetId, double confidence) => _send({
+        't': 'hit',
+        'pulseId': pulseId,
+        'targetId': targetId,
+        'confidence': double.parse(confidence.toStringAsFixed(3)),
+      });
+
+  Future<void> leave() async {
+    _leaving = true;
+    _send({'t': 'leave'});
+    await _sub?.cancel();
+    await _channel?.sink.close();
+    _channel = null;
+    room = null;
+    code = null;
+    playerId = null;
+    _token = null;
+    connected = false;
+    _leaving = false;
+    notifyListeners();
+  }
+
+  Future<String?> _simple(Map<String, dynamic> msg, {String ok = 'state'}) async {
+    final reply = await _ask(
+      msg,
+      (m) => m['t'] == ok || (m['t'] == 'denied' && m['action'] == msg['t']),
+    );
+    if (reply == null) return 'No answer from the server.';
+    if (reply['t'] == 'denied') return reasonText(reply['reason'] as String);
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> _ask(
+    Map<String, dynamic> msg,
+    bool Function(Map<String, dynamic>) match, {
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    final done = Completer<Map<String, dynamic>>();
+    final waiter = (match: match, done: done);
+    _waiters.add(waiter);
+    _send(msg);
+    try {
+      return await done.future.timeout(timeout);
+    } on TimeoutException {
+      return null;
+    } finally {
+      _waiters.remove(waiter);
+    }
+  }
+
+  void _send(Map<String, dynamic> msg) {
+    _channel?.sink.add(jsonEncode(msg));
+  }
+
+  void _onMessage(dynamic raw) {
+    final Map<String, dynamic> m;
+    try {
+      m = jsonDecode(raw as String) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    switch (m['t']) {
+      case 'welcome':
+        playerId = m['playerId'] as String;
+        _token = m['token'] as String;
+        code = m['code'] as String;
+        _retries = 0;
+      case 'state':
+        room = RoomState.fromJson(m['room'] as Map<String, dynamic>);
+        notifyListeners();
+      case 'tagged':
+        _events.add(TaggedEvent(
+          m['shooterId'] as String,
+          m['targetId'] as String,
+          m['frozen'] as bool,
+          (m['targetShield'] as num).toInt(),
+        ));
+      case 'started':
+        _events.add(StartedEvent());
+      case 'ended':
+        _events.add(EndedEvent());
+      case 'denied':
+        _events.add(DeniedEvent(m['action'] as String? ?? '', m['reason'] as String? ?? ''));
+    }
+    for (final w in [..._waiters]) {
+      if (!w.done.isCompleted && w.match(m)) w.done.complete(m);
+    }
+  }
+
+  /// If the connection drops mid-game, try to get back in with our token.
+  Future<void> _onDrop() async {
+    connected = false;
+    notifyListeners();
+    if (_leaving || _token == null || code == null || playerId == null) return;
+    while (_retries < 10 && !connected && !_leaving) {
+      _retries++;
+      await Future<void>.delayed(const Duration(seconds: 2));
+      try {
+        await connect(serverUrl);
+        _send({'t': 'resume', 'code': code, 'playerId': playerId, 'token': _token});
+      } catch (_) {}
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _channel?.sink.close();
+    _events.close();
+    super.dispose();
+  }
+}

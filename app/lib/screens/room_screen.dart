@@ -57,7 +57,7 @@ class _Lobby extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Lobby')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 20),
         children: [
           const Text('Room code', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
           Text(
@@ -143,6 +143,7 @@ class _SafetyCheckState extends State<_SafetyCheck> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Before you start'),
+      scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -183,7 +184,7 @@ class _Results extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Round over'), automaticallyImplyLeading: false),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 20),
         children: [
           Text(winner, textAlign: TextAlign.center, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
@@ -202,7 +203,7 @@ class _Results extends StatelessWidget {
             ListTile(
               leading: ColorDot(color: p.color),
               title: Text(p.name, style: TextStyle(color: teamColor(p.team))),
-              subtitle: Text('${p.hits} hits from ${p.pulses} pulses (${p.accuracy}%)'
+              subtitle: Text('${p.hits} hits, ${p.headshots} headshots, from ${p.pulses} shots (${p.accuracy}%)'
                   '${p.suspect ? '  · unusually accurate, check it' : ''}'),
               trailing: Text('${p.tags} tags', style: const TextStyle(fontWeight: FontWeight.w700)),
             ),

@@ -171,10 +171,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         return pushState(room);
       }
       case "fire": {
+        // The phone may number its shots so it can match each answer to its shot.
+        const seq = Number.isSafeInteger(msg.seq) ? msg.seq : null;
         const r = game.fire(room, me);
-        if (!r.ok) return deny(r.reason);
-        send(ws, { t: "fired", pulseId: r.pulseId });
+        if (!r.ok) return send(ws, { t: "denied", action: "fire", reason: r.reason, seq });
+        send(ws, { t: "fired", pulseId: r.pulseId, weapon: r.weapon, seq });
         return pushState(room);
+      }
+      case "weapon": {
+        const r = game.switchWeapon(room, me, msg.weapon);
+        return r.ok ? pushState(room) : deny(r.reason);
       }
       case "reload": {
         const r = game.reload(room, me);
@@ -187,6 +193,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           Number(msg.pulseId),
           String(msg.targetId ?? ""),
           Number(msg.confidence),
+          msg.part === "head" ? "head" : "body",
         );
         if (!r.ok) return deny(r.reason);
         broadcast(room, { t: "tagged", ...r.event });

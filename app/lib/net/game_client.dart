@@ -11,9 +11,20 @@ import 'models.dart';
 sealed class GameEvent {}
 
 class TaggedEvent extends GameEvent {
-  TaggedEvent(this.shooterId, this.targetId, this.frozen, this.targetShield);
+  TaggedEvent({
+    required this.shooterId,
+    required this.targetId,
+    required this.weapon,
+    required this.headshot,
+    required this.damage,
+    required this.frozen,
+    required this.targetShield,
+  });
   final String shooterId;
   final String targetId;
+  final String weapon;
+  final bool headshot;
+  final int damage;
   final bool frozen;
   final int targetShield;
 }
@@ -82,23 +93,31 @@ class GameClient extends ChangeNotifier {
   Future<String?> setColor(Hsv c) => _simple({'t': 'color', ...c.toJson()});
   Future<String?> start() => _simple({'t': 'start'}, ok: 'started');
   void reload() => _send({'t': 'reload'});
+  void switchWeapon(String id) => _send({'t': 'weapon', 'weapon': id});
 
-  /// Asks the server for a pulse. Returns its id, or null if refused.
-  Future<int?> fire() async {
+  int _seq = 0;
+
+  /// Asks the server for a shot. Each shot is numbered, so several can be in
+  /// flight at once (automatic guns). Returns the pulse id, or the reason the
+  /// server refused it, or neither if no answer came.
+  Future<({int? pulseId, String? refused})> fire() async {
+    final seq = ++_seq;
     final reply = await _ask(
-      {'t': 'fire'},
-      (m) => m['t'] == 'fired' || (m['t'] == 'denied' && m['action'] == 'fire'),
+      {'t': 'fire', 'seq': seq},
+      (m) => (m['t'] == 'fired' || (m['t'] == 'denied' && m['action'] == 'fire')) && m['seq'] == seq,
       timeout: const Duration(seconds: 1),
     );
-    if (reply == null || reply['t'] != 'fired') return null;
-    return (reply['pulseId'] as num).toInt();
+    if (reply == null) return (pulseId: null, refused: null);
+    if (reply['t'] != 'fired') return (pulseId: null, refused: reply['reason'] as String?);
+    return (pulseId: (reply['pulseId'] as num).toInt(), refused: null);
   }
 
-  void claimHit(int pulseId, String targetId, double confidence) => _send({
+  void claimHit(int pulseId, String targetId, double confidence, {bool head = false}) => _send({
         't': 'hit',
         'pulseId': pulseId,
         'targetId': targetId,
         'confidence': double.parse(confidence.toStringAsFixed(3)),
+        'part': head ? 'head' : 'body',
       });
 
   Future<void> leave() async {
@@ -166,17 +185,23 @@ class GameClient extends ChangeNotifier {
         notifyListeners();
       case 'tagged':
         _events.add(TaggedEvent(
-          m['shooterId'] as String,
-          m['targetId'] as String,
-          m['frozen'] as bool,
-          (m['targetShield'] as num).toInt(),
+          shooterId: m['shooterId'] as String,
+          targetId: m['targetId'] as String,
+          weapon: m['weapon'] as String? ?? '',
+          headshot: m['part'] == 'head',
+          damage: (m['damage'] as num? ?? 0).toInt(),
+          frozen: m['frozen'] as bool,
+          targetShield: (m['targetShield'] as num).toInt(),
         ));
       case 'started':
         _events.add(StartedEvent());
       case 'ended':
         _events.add(EndedEvent());
       case 'denied':
-        _events.add(DeniedEvent(m['action'] as String? ?? '', m['reason'] as String? ?? ''));
+        // Shot refusals are answered to the shot itself; don't repeat them here.
+        if (m['action'] != 'fire') {
+          _events.add(DeniedEvent(m['action'] as String? ?? '', m['reason'] as String? ?? ''));
+        }
     }
     for (final w in [..._waiters]) {
       if (!w.done.isCompleted && w.match(m)) w.done.complete(m);

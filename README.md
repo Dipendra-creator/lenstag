@@ -12,11 +12,14 @@
 </p>
 
 **LensTag** is a team tag game you play outside with real phones.<br>
-Everyone wears one bright colour, splits into a Red side and a Blue side, and tags the other side
-by putting the ring on their chest and tapping **PULSE**. The phone sees the player, a small
-server referees every hit, and nobody needs a toy gun, a vest or any extra hardware.
+Everyone wears one bright colour, splits into a Red side and a Blue side, picks from four
+on-screen guns, and tags the other side by putting the ring on them and pressing **FIRE**.
+Hit the head for extra damage. The phone sees the player, a small server referees every shot,
+and nobody needs a toy gun, a vest or any extra hardware. You play with the phone held sideways.
 
+[Download APK](#download-the-apk) ·
 [Features](#features) ·
+[Guns](#guns) ·
 [How it works](#how-it-works) ·
 [Rules](#rules) ·
 [Quick start](#quick-start) ·
@@ -32,6 +35,28 @@ server referees every hit, and nobody needs a toy gun, a vest or any extra hardw
 > LensTag is an early prototype and a working name. The server and the app's maths are tested,
 > but the app hasn't been played on real phones yet. [Testing with friends](#testing-with-friends)
 > lists what to check first.
+
+<p align="center">
+  <img src="docs/media/screens/hud-falcon.png" alt="The game screen held sideways: shield and score at the top, four gun slots on the left, the Falcon rifle firing with a muzzle flash at the bottom, the ring in the middle, and the ammo count, reload and FIRE buttons on the right" width="100%">
+</p>
+
+## Download the APK
+
+Android test builds are on the [Releases](../../releases) page.
+
+1. On your Android phone, open the newest release and download `lenstag-vX.Y.Z.apk`.
+2. Open the file. Android asks whether to allow installs from your browser or file app; allow it
+   for this one install.
+3. Start the server on a computer on the same Wi-Fi ([Quick start](#1-run-the-server)), then enter
+   the address it prints in the app.
+
+Each build is signed with a fresh test key, so if an update won't install over an older LensTag,
+uninstall the old one first. A new build is made by
+[`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml) whenever a `v*` tag is
+pushed, or by hand from the Actions tab (**Android APK → Run workflow**).
+
+iPhone and iPad builds need a Mac with Xcode and an Apple developer account, so there is no
+download for them yet.
 
 ---
 
@@ -54,8 +79,8 @@ the ring is matched to those scans, so the phone knows it was Neha and not Kabir
 <td width="33%" valign="top">
 <img src="docs/media/icons/referee.svg" width="44" alt=""><br>
 <b>A referee you can't argue with</b><br>
-The phone only <i>claims</i> a hit. The server owns shields, ammo, tags and the clock, and
-refuses anything that breaks the rules.
+The phone only <i>claims</i> a hit. The server owns shields, every gun's ammo, fire rate and
+reload, tags and the clock, and refuses anything that breaks the rules.
 </td>
 </tr>
 <tr>
@@ -68,8 +93,8 @@ out every second, and a phone that drops off rejoins with its secret token.
 <td valign="top">
 <img src="docs/media/icons/fairplay.svg" width="44" alt=""><br>
 <b>Fair play built in</b><br>
-Pulse ids last 1.5 seconds and work once, there's a gap between pulses and a reload, and the
-results flag anyone hitting over 90% of their pulses.
+Shot ids last 1.5 seconds and work once, each gun has a set fire rate, magazine and reload, and
+the results flag anyone hitting over 90% of their shots.
 </td>
 <td valign="top">
 <img src="docs/media/icons/privacy.svg" width="44" alt=""><br>
@@ -102,22 +127,54 @@ server is a small Node.js program that runs on any laptop.
 
 ---
 
+## Guns
+
+<img src="docs/media/guns.png" alt="The four guns: Viper P9 pistol in green, Hornet SMG in pink, Falcon AR rifle in cyan and Longbow sniper in amber" width="100%">
+
+Everyone starts each life with all four. Tap a slot on the left to change guns; the trigger is on
+the right. Automatic guns keep firing while you hold **FIRE**.
+
+| Gun | Type | Calibre | Body | Head | Magazine | Fire rate | Reload |
+|---|---|---|---|---|---|---|---|
+| **Viper P9** | Pistol | 9mm | 18 | 36 | 12 | 1 per 0.22 s | 1.4 s |
+| **Hornet SMG** | SMG, auto | 9mm | 12 | 18 | 30 | 1 per 0.09 s | 1.9 s |
+| **Falcon AR** | Rifle, auto | 5.56mm | 22 | 39 | 30 | 1 per 0.13 s | 2.3 s |
+| **Longbow** | Sniper | 7.62mm | 65 | 130 | 5 | 1 per 1.3 s | 3.0 s |
+
+- **Ammo is limited.** Spare rounds are shared by calibre: 90 × 9mm (Viper and Hornet), 90 ×
+  5.56mm and 15 × 7.62mm. When they run out, change guns. You get a full load back after being
+  frozen.
+- **Headshots.** The pose model also finds the nose, eyes and ears. With the ring on someone's
+  head the label says **HEAD**, the hit marker turns red and the damage goes up.
+- **Feel.** Each gun kicks back with its own recoil, muzzle flash and sound, throws out a spent
+  case, dips while reloading and drops out of view when you change guns. Hits give a marker, a
+  damage number and a buzz; getting hit flashes the edges red.
+- **Sideways.** The game always runs in landscape. Turn the phone over mid-game and the screen
+  flips with it; it never goes upright.
+
+The gun pictures (`app/assets/guns/`) and sound effects (`app/assets/sounds/`) were drawn and
+synthesised for LensTag; no outside artwork or recordings are used.
+
+---
+
 ## How it works
 
-### A pulse becomes a tag
+### A shot becomes a tag
 
 <img src="docs/media/how-a-hit-works.svg" alt="Five steps from a camera frame to a tag: camera frame, find the body, read the colour, score it, referee decides" width="100%">
 
 1. **Camera frame.** The back camera streams frames to the app (`TargetScanner`).
 2. **Find the body.** ML Kit pose detection (stream mode) returns body landmarks. The shoulders
-   and hips, when each is at least 50% likely, make a chest box that is grown by 15%.
-3. **Read the colour.** The app averages the colour of a small patch at the centre of the frame,
-   right under the ring, and compares its hue with every opponent's scanned colour (within 28°).
-4. **Score it.** Confidence is half "how well the ring sits on the chest" and half "how well the
+   and hips, when each is at least 50% likely, make a chest box that is grown by 15%. The nose,
+   eyes and ears make a head box. The ring on the head box is a headshot.
+3. **Read the colour.** The app averages the colour of a patch in the middle of that person's
+   chest and compares its hue with every player's scanned colour (within 28°). Reading the chest,
+   not the spot under the ring, means a headshot still knows who it hit.
+4. **Score it.** Confidence is half "how well the ring sits on the body" and half "how well the
    colour matches". Under 0.6, the phone doesn't send a claim.
-5. **Referee decides.** When you tap **PULSE** the phone asks the server for a pulse id, then
-   sends `hit` with that id, the target and the confidence. The server checks the
-   [rules](#rules), takes 25 shield and sends `tagged` to every phone.
+5. **Referee decides.** When you press **FIRE** the phone asks the server for a shot id, then
+   sends `hit` with that id, the target, `head` or `body`, and the confidence. The server checks
+   the [rules](#rules), takes the gun's damage and sends `tagged` to every phone.
 
 ### The phones stay in sync
 
@@ -128,7 +185,7 @@ All messages are small JSON objects with a `t` field. The full list is in
 
 ### A round, start to finish
 
-<img src="docs/media/round.svg" alt="Lobby, scan colours, safety check, a five-minute round and results; shield drops 25 a tag and freezes at 0; ammo is 10 pulses with a 2-second reload" width="100%">
+<img src="docs/media/round.svg" alt="Lobby, scan colours, safety check, a five-minute round and results; each hit takes the gun's damage from the shield, which freezes at 0; each gun has its own magazine, fire rate and reload" width="100%">
 
 ---
 
@@ -138,14 +195,15 @@ All messages are small JSON objects with a `t` field. The full list is in
 |---|---|
 | Teams | Red side vs Blue side, 2 to 8 players, balanced as people join |
 | Round | 5 minutes; the side with more tags wins |
-| Shield | 100; each tag takes 25 |
-| Frozen | At 0 shield a player is frozen for 10 s, then comes back with a full shield |
-| Ammo | 10 pulses a magazine, at least 0.4 s apart, 2 s reload |
-| A hit counts when | it uses your own pulse id, at most 1.5 s old, once; the target is on the other side and not frozen; confidence is at least 0.6 |
+| Shield | 100; each hit takes the damage of the gun that fired, more on the head ([Guns](#guns)) |
+| Frozen | At 0 shield a player is frozen for 10 s, then comes back with a full shield and a full load of ammo |
+| Guns | Each gun's magazine, fire rate (with a little slack for Wi-Fi) and reload are enforced by the server; changing guns takes 0.45 s and cancels a reload |
+| A hit counts when | it uses your own shot id, at most 1.5 s old, once; the target is on the other side and not frozen; confidence is at least 0.6 |
 | Colours | Too dull, or within 25° of another player's hue, is refused at scan time |
-| Fair play | Over 90% hits across 20+ pulses is flagged in the results; more than 30 messages a second from one phone are dropped |
+| Fair play | Over 90% hits across 20+ shots is flagged in the results; more than 30 messages a second from one phone are dropped |
 
-All of these live in `DEFAULT_RULES` in [server/src/game.ts](server/src/game.ts).
+The rules live in `DEFAULT_RULES` in [server/src/game.ts](server/src/game.ts) and the guns in
+[server/src/weapons.ts](server/src/weapons.ts).
 
 ---
 
@@ -158,7 +216,7 @@ Any computer with **Node.js 20+** on the same Wi-Fi as the phones.
 ```bash
 cd server
 npm install
-npm test          # 14 tests: rules, rooms, hits, freezes, reconnects
+npm test          # 18 tests: guns, ammo, headshots, rooms, freezes, reconnects
 npm run bots      # watch a 15-second match between 4 bot players
 npm run dev       # start the real server on port 8080
 ```
@@ -174,7 +232,7 @@ the Android SDK, turn on USB debugging on the phone, then:
 ```bash
 cd app
 flutter pub get
-flutter test      # 12 tests for the colour, aim and frame maths
+flutter test      # 20 tests: colour, head and chest aim, landscape camera maths, guns
 flutter run       # with the phone plugged in
 ```
 
@@ -202,8 +260,9 @@ Then `flutter run` with the iPhone connected.
 2. Everyone wears one bright item in a colour nobody else has, taps **Scan my colour** and fills
    the square with it from about one step away.
 3. Switch sides if you need to. The host taps **Start round** and ticks the safety check.
-4. Aim the ring at an opponent's chest and tap **PULSE**. The phone buzzes on a tag. Four tags
-   freeze a player for 10 seconds.
+4. Hold the phone sideways. Put the ring on an opponent and press **FIRE** (hold it for the
+   Hornet and Falcon). Aim for the head for more damage. Change guns with the slots on the left
+   and reload with the button beside **FIRE**. At 0 shield a player is frozen for 10 seconds.
 5. When the clock runs out, the results show the score, the MVP and everyone's accuracy.
    The host can tap **Play again**.
 
@@ -222,16 +281,21 @@ The same list is on the home screen.
 
 ```
 app/                   Flutter app for Android and iPhone
-  lib/vision/          colour maths, chest box, frame sampling, TargetScanner (camera + ML Kit)
+  lib/vision/          colour maths, head and chest boxes, frame sampling, TargetScanner (camera + ML Kit)
   lib/net/             GameClient (WebSocket, auto-rejoin) and room models
+  lib/game/            gun specs and art settings, sound effects
+  lib/widgets/         the animated gun (recoil, flash, cases), camera view
   lib/screens/         home, lobby and results, colour scan, game view
-  test/                12 tests for the vision maths
+  assets/              gun pictures and sound effects, made for LensTag
+  test/                20 tests
 server/                Node.js + TypeScript referee
   src/game.ts          rooms and rules, with an injectable clock
+  src/weapons.ts       the four guns and their calibres
   src/server.ts        WebSocket server, flood guard, ticker
   src/bots.ts          a 4-bot demo match
-  test/                14 tests
+  test/                18 tests
   PROTOCOL.md          every message, both ways
+.github/workflows/     android-apk.yml builds the APK and puts it on a release
 docs/
   PLAN.md              the game plan: core loop, anti-cheat, safety, MVP, test plan
   media/               the pictures in this README
@@ -244,8 +308,13 @@ Things to check the first time it runs on real phones:
 - **Android speed.** Frames arrive as YUV_420_888 and are packed to NV21 in Dart. If the fps
   counter on the game screen is under about 10, lower the camera resolution or move that step to
   native code.
-- **iPhone orientation.** ML Kit reads frames without rotation on iOS. If bodies aren't found
-  with the phone upright, set the image orientation in `lib/vision/target_scanner.dart`.
+- **Sideways camera.** The app is landscape only. On Android the frame rotation follows the way
+  the phone is turned; on iPhone it uses the sensor angle. If bodies aren't found with the phone
+  one way round, check `_rotationDegrees` in `lib/vision/target_scanner.dart`.
+- **Headshots.** Check that the ring on a face says **HEAD**, and that the right name still
+  shows (the colour is read from the chest).
+- **Sound and fire rate.** Hold **FIRE** with the Hornet for a full magazine and check the shots
+  don't lag and the count matches.
 - **Colours outdoors.** The hue window in `matchColor` (`lib/vision/color_math.dart`) will need
   tuning with real shirts in sunlight and shade.
 - **Range.** Note the distance where tags stop working, and whether two people overlapping
@@ -257,5 +326,5 @@ Things to check the first time it runs on real phones:
 
 - First play test with 4 to 6 friends, then tune the colour and pose thresholds.
 - Hosted rooms so people don't need a laptop on the same Wi-Fi.
-- Sound, a tag feed and short replays of your best tag.
+- Short replays of your best tag.
 - More modes, such as capture the flag and free-for-all.

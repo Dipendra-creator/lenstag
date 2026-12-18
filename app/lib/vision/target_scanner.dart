@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import 'aim.dart';
@@ -78,43 +80,67 @@ class TargetScanner extends ChangeNotifier {
 
       var onBody = false;
       var poseConf = 0.0;
+      var part = AimPart.none;
+      Hsv? targetColor;
       final pose = _pose;
       if (pose != null) {
-        final rotation = _rotation();
+        final rotation = _rotationDegrees();
         final poses = await pose.processImage(
           InputImage.fromBytes(
             bytes: frame.bytes,
             metadata: InputImageMetadata(
               size: Size(frame.width.toDouble(), frame.height.toDouble()),
-              rotation: rotation,
+              rotation: InputImageRotationValue.fromRawValue(rotation) ?? InputImageRotation.rotation0deg,
               format: frame.isNv21 ? InputImageFormat.nv21 : InputImageFormat.bgra8888,
               bytesPerRow: frame.bytesPerRow,
             ),
           ),
         );
-        // On Android, ML Kit gives points in the upright (rotated) picture; on
+        // On Android, ML Kit gives points in the upright (turned) picture; on
         // iPhone, in the raw frame. The centre is the same point either way,
         // only width and height swap.
-        final sideways = Platform.isAndroid &&
-            (rotation == InputImageRotation.rotation90deg ||
-                rotation == InputImageRotation.rotation270deg);
+        final upright = Platform.isAndroid;
+        final sideways = upright && (rotation == 90 || rotation == 270);
         final cx = (sideways ? frame.height : frame.width) / 2;
         final cy = (sideways ? frame.width : frame.height) / 2;
+        BodyPoint? point(Pose p, PoseLandmarkType t) =>
+            p.landmarks[t] == null ? null : BodyPoint(p.landmarks[t]!.x, p.landmarks[t]!.y, p.landmarks[t]!.likelihood);
         for (final p in poses) {
-          final box = torsoBox([
+          final torso = torsoBox([
             for (final t in const [
               PoseLandmarkType.leftShoulder,
               PoseLandmarkType.rightShoulder,
               PoseLandmarkType.leftHip,
               PoseLandmarkType.rightHip,
             ])
-              if (p.landmarks[t] case final l?) BodyPoint(l.x, l.y, l.likelihood),
+              ?point(p, t),
           ]);
-          if (box != null && box.contains(cx, cy)) {
-            onBody = true;
-            poseConf = poseConfidenceFor(box, cx, cy);
-            break;
+          final head = headBox([
+            for (final t in const [
+              PoseLandmarkType.nose,
+              PoseLandmarkType.leftEye,
+              PoseLandmarkType.rightEye,
+              PoseLandmarkType.leftEar,
+              PoseLandmarkType.rightEar,
+            ])
+              ?point(p, t),
+          ], torso: torso);
+          final aim = aimAt(torso: torso, head: head, x: cx, y: cy);
+          if (aim.part == AimPart.none) continue;
+          onBody = true;
+          part = aim.part;
+          poseConf = aim.confidence;
+          // Who is it? Read the colour at the middle of their chest.
+          if (torso != null) {
+            final mx = (torso.left + torso.right) / 2, my = (torso.top + torso.bottom) / 2;
+            final (rx, ry) = upright ? uprightToRaw(mx, my, rotation, frame.width, frame.height) : (mx, my);
+            final patch = (math.min(torso.width, torso.height) * 0.3).clamp(8, 40).round();
+            final (r2, g2, b2) = frame.sampleAt(rx.round(), ry.round(), size: patch);
+            targetColor = Hsv.fromRgb(r2, g2, b2);
+          } else if (part == AimPart.body) {
+            targetColor = color;
           }
+          break;
         }
       }
 
@@ -123,6 +149,8 @@ class TargetScanner extends ChangeNotifier {
         bodyOnReticle: onBody,
         poseConfidence: poseConf,
         centerColor: color,
+        part: part,
+        targetColor: targetColor,
       );
       _countFrame();
       if (!_disposed) notifyListeners();
@@ -159,10 +187,19 @@ class TargetScanner extends ChangeNotifier {
     return FrameBuffer.bgra(image.width, image.height, p.bytes, p.bytesPerRow);
   }
 
-  /// The app is locked to portrait, so the needed rotation is the sensor's own.
-  InputImageRotation _rotation() {
-    final degrees = controller?.description.sensorOrientation ?? 90;
-    return InputImageRotationValue.fromRawValue(degrees) ?? InputImageRotation.rotation90deg;
+  /// How far to turn each frame so people stand upright in it. The app runs
+  /// in landscape either way up, so on Android this follows the phone's turn.
+  int _rotationDegrees() {
+    final c = controller;
+    final sensor = c?.description.sensorOrientation ?? 90;
+    if (!Platform.isAndroid || c == null) return sensor;
+    final turn = switch (c.value.deviceOrientation) {
+      DeviceOrientation.portraitUp => 0,
+      DeviceOrientation.landscapeLeft => 90,
+      DeviceOrientation.portraitDown => 180,
+      DeviceOrientation.landscapeRight => 270,
+    };
+    return backCameraRotation(sensor, turn);
   }
 
   void _countFrame() {

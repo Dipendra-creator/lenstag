@@ -2,6 +2,15 @@
 // without sockets or timers. The server is the referee: phones only ask.
 
 import { randomBytes, randomInt } from "node:crypto";
+import {
+  WEAPONS,
+  WEAPON_ORDER,
+  START_RESERVE,
+  damageFor,
+  isWeaponId,
+  type Caliber,
+  type WeaponId,
+} from "./weapons.js";
 
 export type Team = "red" | "blue";
 export type Phase = "lobby" | "playing" | "ended";
@@ -9,11 +18,14 @@ export type Phase = "lobby" | "playing" | "ended";
 export interface Rules {
   maxPlayers: number;
   shieldMax: number;
-  damage: number;
   freezeMs: number;
-  magSize: number;
-  reloadMs: number;
-  fireGapMs: number;
+  /** Time after switching guns before the new one can fire. */
+  switchMs: number;
+  /**
+   * Phones' messages bunch up on Wi-Fi, so two shots may arrive closer than the
+   * gun's fire gap. A shot is refused only if it is closer than gap * slack.
+   */
+  fireGapSlack: number;
   roundMs: number;
   hitWindowMs: number;
   minConfidence: number;
@@ -25,11 +37,9 @@ export interface Rules {
 export const DEFAULT_RULES: Rules = {
   maxPlayers: 8,
   shieldMax: 100,
-  damage: 25,
   freezeMs: 10_000,
-  magSize: 10,
-  reloadMs: 2_000,
-  fireGapMs: 400,
+  switchMs: 450,
+  fireGapSlack: 0.6,
   roundMs: 5 * 60_000,
   hitWindowMs: 1_500,
   minConfidence: 0.6,
@@ -53,11 +63,17 @@ export interface Player {
   connected: boolean;
   shield: number;
   frozenUntil: number;
-  ammo: number;
+  weapon: WeaponId;
+  /** Rounds in each gun's magazine. */
+  mags: Record<WeaponId, number>;
+  /** Spare rounds by calibre. */
+  reserve: Record<Caliber, number>;
   reloadUntil: number;
+  switchUntil: number;
   lastFireAt: number;
   pulses: number;
   hits: number;
+  headshots: number;
   tags: number;
   frozenCount: number;
 }
@@ -65,6 +81,7 @@ export interface Player {
 interface Pulse {
   id: number;
   shooterId: string;
+  weapon: WeaponId;
   at: number;
   used: boolean;
 }
@@ -91,11 +108,22 @@ const fail = (reason: string): Fail => ({ ok: false, reason });
 /** Letters that are hard to mix up when read aloud or typed. */
 const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
 
+export type BodyPart = "body" | "head";
+
 export interface HitEvent {
   shooterId: string;
   targetId: string;
+  weapon: WeaponId;
+  part: BodyPart;
+  damage: number;
   frozen: boolean;
   targetShield: number;
+}
+
+function freshLoadout() {
+  const mags = {} as Record<WeaponId, number>;
+  for (const id of WEAPON_ORDER) mags[id] = WEAPONS[id].magSize;
+  return { weapon: "falcon" as WeaponId, mags, reserve: { ...START_RESERVE } };
 }
 
 export class Game {
@@ -214,11 +242,13 @@ export class Game {
       Object.assign(p, {
         shield: this.rules.shieldMax,
         frozenUntil: 0,
-        ammo: this.rules.magSize,
+        ...freshLoadout(),
         reloadUntil: 0,
+        switchUntil: 0,
         lastFireAt: 0,
         pulses: 0,
         hits: 0,
+        headshots: 0,
         tags: 0,
         frozenCount: 0,
       });
@@ -228,7 +258,7 @@ export class Game {
 
   // ---------- the round ----------
 
-  fire(room: Room, playerId: string): Result<{ pulseId: number }> {
+  fire(room: Room, playerId: string): Result<{ pulseId: number; weapon: WeaponId }> {
     const t = this.now();
     if (this.tick(room)) return fail("match_over");
     if (room.phase !== "playing") return fail("not_playing");
@@ -236,17 +266,25 @@ export class Game {
     if (!p) return fail("not_in_room");
     this.refresh(p, t);
     if (p.frozenUntil > t) return fail("frozen");
+    if (p.switchUntil > t) return fail("switching");
     if (p.reloadUntil > t) return fail("reloading");
-    if (p.ammo <= 0) return fail("empty");
-    if (p.lastFireAt && t - p.lastFireAt < this.rules.fireGapMs) return fail("too_fast");
-    p.ammo -= 1;
+    const gun = WEAPONS[p.weapon];
+    if (p.mags[p.weapon] <= 0) {
+      // Pulling the trigger on an empty gun starts a reload if there are spares.
+      if (p.reserve[gun.caliber] > 0) p.reloadUntil = t + gun.reloadMs;
+      return fail("empty");
+    }
+    if (p.lastFireAt && t - p.lastFireAt < gun.fireGapMs * this.rules.fireGapSlack) {
+      return fail("too_fast");
+    }
+    p.mags[p.weapon] -= 1;
     p.lastFireAt = t;
     p.pulses += 1;
-    if (p.ammo === 0) p.reloadUntil = t + this.rules.reloadMs;
+    if (p.mags[p.weapon] === 0 && p.reserve[gun.caliber] > 0) p.reloadUntil = t + gun.reloadMs;
     const id = room.nextPulseId++;
-    room.pulses.set(id, { id, shooterId: playerId, at: t, used: false });
+    room.pulses.set(id, { id, shooterId: playerId, weapon: p.weapon, at: t, used: false });
     this.prunePulses(room, t);
-    return { ok: true, pulseId: id };
+    return { ok: true, pulseId: id, weapon: p.weapon };
   }
 
   reload(room: Room, playerId: string): Result {
@@ -254,8 +292,26 @@ export class Game {
     const p = room.players.get(playerId);
     if (!p || room.phase !== "playing") return fail("not_playing");
     this.refresh(p, t);
-    if (p.reloadUntil > t || p.ammo === this.rules.magSize) return fail("no_need");
-    p.reloadUntil = t + this.rules.reloadMs;
+    if (p.frozenUntil > t) return fail("frozen");
+    const gun = WEAPONS[p.weapon];
+    if (p.reloadUntil > t || p.mags[p.weapon] === gun.magSize) return fail("no_need");
+    if (p.reserve[gun.caliber] <= 0) return fail("no_ammo");
+    p.reloadUntil = t + gun.reloadMs;
+    return { ok: true };
+  }
+
+  /** Switch guns. A reload in progress is dropped, as in most shooters. */
+  switchWeapon(room: Room, playerId: string, weapon: unknown): Result {
+    const t = this.now();
+    const p = room.players.get(playerId);
+    if (!p || room.phase !== "playing") return fail("not_playing");
+    if (!isWeaponId(weapon)) return fail("bad_weapon");
+    this.refresh(p, t);
+    if (p.frozenUntil > t) return fail("frozen");
+    if (p.weapon === weapon) return fail("no_need");
+    p.weapon = weapon;
+    p.reloadUntil = 0;
+    p.switchUntil = t + this.rules.switchMs;
     return { ok: true };
   }
 
@@ -265,6 +321,7 @@ export class Game {
     pulseId: number,
     targetId: string,
     confidence: number,
+    part: BodyPart = "body",
   ): Result<{ event: HitEvent }> {
     const t = this.now();
     if (this.tick(room)) return fail("match_over");
@@ -274,6 +331,7 @@ export class Game {
     if (pulse.used) return fail("pulse_used");
     if (t - pulse.at > this.rules.hitWindowMs) return fail("pulse_expired");
     if (!(confidence >= this.rules.minConfidence && confidence <= 1)) return fail("low_confidence");
+    if (part !== "body" && part !== "head") return fail("bad_part");
     const shooter = room.players.get(shooterId);
     const target = room.players.get(targetId);
     if (!shooter || !target) return fail("not_in_room");
@@ -284,7 +342,9 @@ export class Game {
 
     pulse.used = true;
     shooter.hits += 1;
-    target.shield = Math.max(0, target.shield - this.rules.damage);
+    if (part === "head") shooter.headshots += 1;
+    const damage = damageFor(WEAPONS[pulse.weapon], part);
+    target.shield = Math.max(0, target.shield - damage);
     const frozen = target.shield === 0;
     if (frozen) {
       target.frozenUntil = t + this.rules.freezeMs;
@@ -294,7 +354,15 @@ export class Game {
     }
     return {
       ok: true,
-      event: { shooterId, targetId, frozen, targetShield: target.shield },
+      event: {
+        shooterId,
+        targetId,
+        weapon: pulse.weapon,
+        part,
+        damage,
+        frozen,
+        targetShield: target.shield,
+      },
     };
   }
 
@@ -307,15 +375,25 @@ export class Game {
     return false;
   }
 
-  /** Brings shield and ammo up to date after a freeze or a reload. */
+  /**
+   * Brings shield and ammo up to date. A frozen player comes back with a full
+   * shield and a fresh loadout; a finished reload moves spares into the magazine.
+   */
   private refresh(p: Player, t: number): void {
     if (p.frozenUntil && p.frozenUntil <= t) {
       p.frozenUntil = 0;
       p.shield = this.rules.shieldMax;
+      const fresh = freshLoadout();
+      p.mags = fresh.mags;
+      p.reserve = fresh.reserve;
+      p.reloadUntil = 0;
     }
     if (p.reloadUntil && p.reloadUntil <= t) {
       p.reloadUntil = 0;
-      p.ammo = this.rules.magSize;
+      const gun = WEAPONS[p.weapon];
+      const moved = Math.min(gun.magSize - p.mags[p.weapon], p.reserve[gun.caliber]);
+      p.mags[p.weapon] += moved;
+      p.reserve[gun.caliber] -= moved;
     }
   }
 
@@ -349,10 +427,14 @@ export class Game {
         connected: p.connected,
         shield: p.shield,
         frozenMs: Math.max(0, p.frozenUntil - t),
-        ammo: p.ammo,
+        weapon: p.weapon,
+        mags: p.mags,
+        reserve: p.reserve,
         reloadMs: Math.max(0, p.reloadUntil - t),
+        switchMs: Math.max(0, p.switchUntil - t),
         pulses: p.pulses,
         hits: p.hits,
+        headshots: p.headshots,
         tags: p.tags,
         frozenCount: p.frozenCount,
         suspect:
@@ -368,8 +450,9 @@ export class Game {
       score: room.score,
       rules: {
         shieldMax: this.rules.shieldMax,
-        magSize: this.rules.magSize,
         minConfidence: this.rules.minConfidence,
+        freezeMs: this.rules.freezeMs,
+        weapons: WEAPON_ORDER.map((id) => WEAPONS[id]),
       },
       players,
     };
@@ -385,11 +468,13 @@ export class Game {
       connected: true,
       shield: this.rules.shieldMax,
       frozenUntil: 0,
-      ammo: this.rules.magSize,
+      ...freshLoadout(),
       reloadUntil: 0,
+      switchUntil: 0,
       lastFireAt: 0,
       pulses: 0,
       hits: 0,
+      headshots: 0,
       tags: 0,
       frozenCount: 0,
     };

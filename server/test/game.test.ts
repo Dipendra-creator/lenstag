@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Game, DEFAULT_RULES, hueDistance } from "../src/game.js";
+import { WEAPONS, START_RESERVE, damageFor } from "../src/weapons.js";
 
 /** A game with a clock the test moves by hand. */
 function setup() {
@@ -66,21 +67,24 @@ test("only the host can start, and only with both teams calibrated", () => {
   assert.deepEqual(game.start(c.room, c.player.id), { ok: false, reason: "colors_missing" });
 });
 
-test("four hits freeze a player and score a tag; the freeze wears off", () => {
+test("Falcon body hits: five freeze a player and score a tag; the freeze wears off", () => {
   const { game, clock, room, red, blue } = setup();
   assert.ok(game.start(room, red.id).ok);
-  for (let i = 0; i < 4; i++) {
-    clock.advance(500);
+  // Everyone starts with the Falcon AR: 22 a body hit, so the 5th hit empties 100.
+  for (let i = 0; i < 5; i++) {
+    clock.advance(200);
     const f = game.fire(room, red.id);
     assert.ok(f.ok);
+    assert.equal(f.weapon, "falcon");
     const h = game.hit(room, red.id, f.pulseId, blue.id, 0.9);
     assert.ok(h.ok);
-    assert.equal(h.event.frozen, i === 3);
+    assert.equal(h.event.damage, 22);
+    assert.equal(h.event.frozen, i === 4);
   }
   assert.equal(room.score.red, 1);
   assert.equal(game.fire(room, blue.id).ok, false, "frozen players can't fire");
 
-  clock.advance(500);
+  clock.advance(200);
   const f = game.fire(room, red.id);
   assert.ok(f.ok);
   assert.deepEqual(game.hit(room, red.id, f.pulseId, blue.id, 0.9), {
@@ -94,18 +98,95 @@ test("four hits freeze a player and score a tag; the freeze wears off", () => {
   assert.equal(back.frozenMs, 0);
 });
 
-test("the server enforces fire rate, ammo and reload", () => {
+test("headshots do more damage, and each gun hits differently", () => {
+  assert.equal(damageFor(WEAPONS.viper, "body"), 18);
+  assert.equal(damageFor(WEAPONS.viper, "head"), 36);
+  assert.equal(damageFor(WEAPONS.hornet, "body"), 12);
+  assert.equal(damageFor(WEAPONS.falcon, "head"), 39);
+  assert.equal(damageFor(WEAPONS.longbow, "head"), 130, "a sniper headshot freezes in one");
+
+  const { game, clock, room, red, blue } = setup();
+  assert.ok(game.start(room, red.id).ok);
+  assert.ok(game.switchWeapon(room, red.id, "longbow").ok);
+  clock.advance(DEFAULT_RULES.switchMs);
+  const f = game.fire(room, red.id);
+  assert.ok(f.ok);
+  assert.equal(f.weapon, "longbow");
+  const h = game.hit(room, red.id, f.pulseId, blue.id, 0.9, "head");
+  assert.ok(h.ok);
+  assert.equal(h.event.part, "head");
+  assert.equal(h.event.frozen, true);
+  const me = game.snapshot(room).players.find((p) => p.id === red.id)!;
+  assert.equal(me.headshots, 1);
+});
+
+test("the damage follows the gun that fired, even after a switch", () => {
+  const { game, clock, room, red, blue } = setup();
+  assert.ok(game.start(room, red.id).ok);
+  assert.ok(game.switchWeapon(room, red.id, "viper").ok);
+  clock.advance(DEFAULT_RULES.switchMs);
+  const f = game.fire(room, red.id);
+  assert.ok(f.ok);
+  assert.ok(game.switchWeapon(room, red.id, "longbow").ok);
+  const h = game.hit(room, red.id, f.pulseId, blue.id, 0.9);
+  assert.ok(h.ok);
+  assert.equal(h.event.damage, 18);
+});
+
+test("switching guns takes a moment and drops a reload", () => {
   const { game, clock, room, red } = setup();
+  assert.ok(game.start(room, red.id).ok);
+  assert.deepEqual(game.switchWeapon(room, red.id, "bazooka"), { ok: false, reason: "bad_weapon" });
+  assert.deepEqual(game.switchWeapon(room, red.id, "falcon"), { ok: false, reason: "no_need" });
+  assert.ok(game.fire(room, red.id).ok);
+  assert.ok(game.reload(room, red.id).ok);
+  assert.ok(game.switchWeapon(room, red.id, "hornet").ok);
+  assert.deepEqual(game.fire(room, red.id), { ok: false, reason: "switching" });
+  clock.advance(DEFAULT_RULES.switchMs);
+  assert.ok(game.fire(room, red.id).ok);
+  const me = game.snapshot(room).players.find((p) => p.id === red.id)!;
+  assert.equal(me.reloadMs, 0, "the Falcon reload was dropped");
+  assert.equal(me.mags.falcon, 29);
+  assert.equal(me.mags.hornet, 29);
+});
+
+test("the server enforces fire rate, magazines, reloads and spare ammo", () => {
+  const { game, clock, room, red } = setup();
+  const gun = WEAPONS.falcon;
   assert.ok(game.start(room, red.id).ok);
   assert.ok(game.fire(room, red.id).ok);
   assert.deepEqual(game.fire(room, red.id), { ok: false, reason: "too_fast" });
-  for (let i = 1; i < DEFAULT_RULES.magSize; i++) {
-    clock.advance(DEFAULT_RULES.fireGapMs);
+  for (let i = 1; i < gun.magSize; i++) {
+    clock.advance(gun.fireGapMs);
     assert.ok(game.fire(room, red.id).ok);
   }
-  clock.advance(DEFAULT_RULES.fireGapMs);
+  // The magazine is empty, so a reload started on its own.
+  clock.advance(gun.fireGapMs);
   assert.deepEqual(game.fire(room, red.id), { ok: false, reason: "reloading" });
-  clock.advance(DEFAULT_RULES.reloadMs);
+  clock.advance(gun.reloadMs);
+  let me = game.snapshot(room).players.find((p) => p.id === red.id)!;
+  assert.equal(me.mags.falcon, gun.magSize);
+  assert.equal(me.reserve["5.56mm"], START_RESERVE["5.56mm"] - gun.magSize);
+
+  // Fire everything that's left: the spares run out and the gun stays empty.
+  let fired = gun.magSize;
+  for (let i = 0; i < 100; i++) {
+    clock.advance(gun.reloadMs); // 100 tries fit inside the 5-minute round
+    if (game.fire(room, red.id).ok) fired++;
+  }
+  assert.equal(fired, gun.magSize + START_RESERVE["5.56mm"]);
+  assert.deepEqual(game.fire(room, red.id), { ok: false, reason: "empty" });
+  assert.deepEqual(game.reload(room, red.id), { ok: false, reason: "no_ammo" });
+  me = game.snapshot(room).players.find((p) => p.id === red.id)!;
+  assert.equal(me.reserve["5.56mm"], 0);
+  assert.equal(me.reloadMs, 0);
+});
+
+test("Wi-Fi bunching: shots a little early are still allowed", () => {
+  const { game, clock, room, red } = setup();
+  assert.ok(game.start(room, red.id).ok);
+  assert.ok(game.fire(room, red.id).ok);
+  clock.advance(Math.ceil(WEAPONS.falcon.fireGapMs * DEFAULT_RULES.fireGapSlack));
   assert.ok(game.fire(room, red.id).ok);
 });
 
@@ -123,10 +204,11 @@ test("hit claims are checked: own pulse, once, in time, confident, not friendly"
   assert.deepEqual(game.hit(room, red.id, f.pulseId, red.id, 0.9), { ok: false, reason: "self_hit" });
   assert.deepEqual(game.hit(room, red.id, f.pulseId, k.player.id, 0.9), { ok: false, reason: "friendly" });
   assert.deepEqual(game.hit(room, red.id, f.pulseId, blue.id, 0.3), { ok: false, reason: "low_confidence" });
+  assert.deepEqual(game.hit(room, red.id, f.pulseId, blue.id, 0.9, "leg" as any), { ok: false, reason: "bad_part" });
   assert.ok(game.hit(room, red.id, f.pulseId, blue.id, 0.9).ok);
   assert.deepEqual(game.hit(room, red.id, f.pulseId, blue.id, 0.9), { ok: false, reason: "pulse_used" });
 
-  clock.advance(500);
+  clock.advance(200);
   const late = game.fire(room, red.id);
   assert.ok(late.ok);
   clock.advance(DEFAULT_RULES.hitWindowMs + 1);
@@ -152,7 +234,7 @@ test("a player hitting almost every pulse is flagged", () => {
   assert.ok(game.start(room, red.id).ok);
   let shots = 0;
   while (shots < 20) {
-    clock.advance(DEFAULT_RULES.reloadMs + DEFAULT_RULES.freezeMs);
+    clock.advance(WEAPONS.falcon.reloadMs + DEFAULT_RULES.freezeMs);
     const f = game.fire(room, red.id);
     if (!f.ok) continue;
     shots++;

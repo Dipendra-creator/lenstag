@@ -76,9 +76,9 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
           if (_scanner.error != null)
             Center(child: Text(_scanner.error!, style: const TextStyle(color: neonPink))),
           Positioned(
-            left: 16,
             right: 16,
-            bottom: 24,
+            bottom: 16,
+            width: 330,
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),

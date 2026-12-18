@@ -10,10 +10,19 @@ const teamBlue = Color(0xFF3D8BFF);
 
 Color teamColor(String team) => team == 'red' ? teamRed : teamBlue;
 
+/// Side padding that keeps forms and lists at a readable width on a wide,
+/// sideways screen.
+double wideGutter(BuildContext context, double min) {
+  final w = MediaQuery.sizeOf(context).width;
+  return w > 640 + 2 * min ? (w - 640) / 2 : min;
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // The aim maths assumes the phone is held upright.
-  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  // LensTag is played sideways. Either way up works, and the picture flips
+  // when you turn the phone over, but it never goes upright.
+  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   runApp(const LensTagApp());
 }
 

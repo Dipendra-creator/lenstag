@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../game/sfx.dart';
+import '../game/weapons.dart';
 import '../main.dart';
 import '../net/game_client.dart';
 import '../net/models.dart';
@@ -11,22 +14,59 @@ import '../vision/color_math.dart';
 import '../vision/target_scanner.dart';
 import '../widgets/camera_fill.dart';
 import '../widgets/color_swatch.dart';
+import '../widgets/gun_view.dart';
 
-/// The round itself: camera, centre ring, Pulse button, shield and ammo.
+/// The round itself, in landscape: camera, centre ring, the gun in hand, gun
+/// slots on the left, ammo, reload and the trigger on the right.
 class GameView extends StatefulWidget {
-  const GameView({super.key, required this.client});
+  const GameView({super.key, required this.client, this.scanner, this.backdrop});
   final GameClient client;
+
+  /// For previews and tests: a scanner that needs no camera, and a picture
+  /// to show in place of the camera.
+  @visibleForTesting
+  final TargetScanner? scanner;
+  @visibleForTesting
+  final Widget? backdrop;
 
   @override
   State<GameView> createState() => _GameViewState();
 }
 
+class _FeedLine {
+  _FeedLine(this.shooter, this.target, this.weapon, this.headshot);
+  final PlayerState? shooter;
+  final PlayerState? target;
+  final String weapon;
+  final bool headshot;
+  final at = DateTime.now();
+}
+
 class _GameViewState extends State<GameView> {
-  final _scanner = TargetScanner();
+  late final TargetScanner _scanner = widget.scanner ?? TargetScanner();
+  final _sfx = Sfx();
+  final _gun = GunController();
   StreamSubscription<GameEvent>? _events;
-  String _banner = '';
-  Color _flash = Colors.transparent;
   Timer? _bannerTimer;
+  Timer? _autoFire;
+  String _banner = '';
+
+  // Trigger state.
+  bool _triggerHeld = false;
+  bool _clickedEmpty = false;
+  DateTime _lastShot = DateTime.fromMillisecondsSinceEpoch(0);
+  int _shotsSinceState = 0;
+  String? _pendingWeapon;
+  bool _wasReloading = false;
+  bool _wasFrozen = false;
+
+  // Feedback.
+  DateTime _hitAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _hitWasHead = false;
+  int _hitDamage = 0;
+  DateTime _hurtAt = DateTime.fromMillisecondsSinceEpoch(0);
+  final _feed = <_FeedLine>[];
+  Timer? _fxTimer;
 
   GameClient get client => widget.client;
 
@@ -35,243 +75,354 @@ class _GameViewState extends State<GameView> {
     super.initState();
     _scanner.addListener(_refresh);
     _scanner.start();
+    _sfx.load();
     _events = client.events.listen(_onEvent);
+    client.addListener(_onState);
+    // Redraw hit markers and the hurt glow as they fade.
+    _fxTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      final now = DateTime.now();
+      final fading = now.difference(_hitAt).inMilliseconds < 700 || now.difference(_hurtAt).inMilliseconds < 600;
+      _feed.removeWhere((l) => now.difference(l.at).inSeconds >= 5);
+      if (fading && mounted) setState(() {});
+    });
   }
 
   void _refresh() {
     if (mounted) setState(() {});
   }
 
-  void _onEvent(GameEvent e) {
-    final room = client.room;
-    if (e is TaggedEvent && room != null) {
-      final shooter = room.player(e.shooterId)?.name ?? 'Someone';
-      final target = room.player(e.targetId)?.name ?? 'someone';
-      if (e.targetId == client.playerId) {
-        HapticFeedback.heavyImpact();
-        _show(e.frozen ? 'Frozen by $shooter!' : 'Hit by $shooter', teamRed);
-      } else if (e.shooterId == client.playerId) {
-        HapticFeedback.mediumImpact();
-        _show(e.frozen ? 'You froze $target!' : 'Hit $target', neonCyan);
-      }
-    }
+  /// A new room state from the server: our ammo count is the true one again.
+  void _onState() {
+    _shotsSinceState = 0;
+    final me = client.me;
+    if (me == null) return;
+    if (_pendingWeapon == me.weapon) _pendingWeapon = null;
+    final reloading = me.reloadMs > 0;
+    if (reloading && !_wasReloading) _sfx.play('reload');
+    _wasReloading = reloading;
+    if (_wasFrozen && !me.frozen) _show('Back in the game');
+    _wasFrozen = me.frozen;
+    if (me.frozen) _releaseTrigger();
   }
 
-  void _show(String text, Color flash) {
+  void _onEvent(GameEvent e) {
+    final room = client.room;
+    if (e is! TaggedEvent || room == null) return;
+    final shooter = room.player(e.shooterId);
+    final target = room.player(e.targetId);
+    if (e.frozen) {
+      _feed.insert(0, _FeedLine(shooter, target, room.weapon(e.weapon)?.name ?? e.weapon, e.headshot));
+      if (_feed.length > 4) _feed.removeLast();
+    }
+    if (e.targetId == client.playerId) {
+      HapticFeedback.heavyImpact();
+      _hurtAt = DateTime.now();
+      if (e.frozen) {
+        _sfx.play('frozen');
+        _show('Frozen by ${shooter?.name ?? 'someone'}');
+      } else {
+        _sfx.play('hurt');
+      }
+    } else if (e.shooterId == client.playerId) {
+      HapticFeedback.mediumImpact();
+      _hitAt = DateTime.now();
+      _hitWasHead = e.headshot;
+      _hitDamage = e.damage;
+      _sfx.play(e.headshot ? 'headshot' : 'hit');
+      if (e.frozen) _show('You froze ${target?.name ?? 'them'}!');
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _show(String text) {
     _bannerTimer?.cancel();
-    setState(() {
-      _banner = text;
-      _flash = flash.withValues(alpha: 0.35);
-    });
-    Timer(const Duration(milliseconds: 180), () {
-      if (mounted) setState(() => _flash = Colors.transparent);
-    });
-    _bannerTimer = Timer(const Duration(milliseconds: 1500), () {
+    if (!mounted) return;
+    setState(() => _banner = text);
+    _bannerTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _banner = '');
     });
   }
 
+  WeaponSpec? get _gunInHand {
+    final room = client.room, me = client.me;
+    if (room == null || me == null) return null;
+    return room.weapon(_pendingWeapon ?? me.weapon);
+  }
+
   /// Who is under the ring right now, if anyone: an opponent who isn't frozen,
-  /// wearing their calibrated colour, with a body detected under the ring.
-  ({PlayerState player, double confidence})? _currentTarget() {
+  /// wearing their calibrated colour, with a body (chest or head) under it.
+  ({PlayerState player, double confidence, bool head})? _currentTarget() {
     final room = client.room;
     final me = client.me;
     final r = _scanner.reading;
-    if (room == null || me == null || !r.bodyOnReticle || !r.isFresh() || r.centerColor == null) {
+    if (room == null || me == null || r.part == AimPart.none || !r.isFresh() || r.targetColor == null) {
       return null;
     }
-    final opponents = [
-      for (final p in room.players)
-        if (p.team != me.team && !p.frozen && p.color != null) p,
-    ];
     final everyone = [
       for (final p in room.players)
         if (p.id != me.id && p.color != null) ColorCandidate(p.id, p.color!),
     ];
     // Match against everyone, so a teammate's colour is recognised (and not
     // mistaken for the nearest opponent's).
-    final match = matchColor(r.centerColor!, everyone);
+    final match = matchColor(r.targetColor!, everyone);
     if (match == null) return null;
-    final target = opponents.where((p) => p.id == match.id).firstOrNull;
-    if (target == null) return null;
+    final target = room.player(match.id);
+    if (target == null || target.team == me.team || target.frozen) return null;
     final confidence = hitConfidence(pose: r.poseConfidence, color: match.score);
     if (confidence < room.minConfidence) return null;
-    return (player: target, confidence: confidence);
+    return (player: target, confidence: confidence, head: r.part == AimPart.head);
   }
 
-  Future<void> _pulse() async {
-    final locked = _currentTarget(); // judge the aim at the moment of the tap
-    HapticFeedback.selectionClick();
-    final pulseId = await client.fire();
-    if (pulseId == null) {
-      final me = client.me;
-      if (me != null && me.ammo == 0) _show('Reloading...', Colors.white);
+  // ---- Trigger ----
+
+  void _pressTrigger() {
+    final gun = _gunInHand;
+    if (gun == null) return;
+    _triggerHeld = true;
+    _clickedEmpty = false;
+    _shoot();
+    _autoFire?.cancel();
+    if (gun.auto) {
+      _autoFire = Timer.periodic(Duration(milliseconds: gun.fireGapMs), (_) {
+        if (_triggerHeld) _shoot();
+      });
+    }
+  }
+
+  void _releaseTrigger() {
+    _triggerHeld = false;
+    _autoFire?.cancel();
+    _autoFire = null;
+  }
+
+  Future<void> _shoot() async {
+    final me = client.me;
+    final gun = _gunInHand;
+    if (me == null || gun == null || me.frozen || _pendingWeapon != null) return;
+    if (me.switchMs > 0 || me.reloadMs > 0) return;
+    final now = DateTime.now();
+    if (now.difference(_lastShot).inMilliseconds < gun.fireGapMs * 0.9) return;
+    final left = me.mag - _shotsSinceState;
+    if (left <= 0) {
+      _releaseTrigger();
+      if (!_clickedEmpty) {
+        _clickedEmpty = true;
+        _sfx.play('empty');
+        if (me.spareFor(gun) > 0) {
+          client.reload();
+        } else {
+          _show('No ${gun.caliber} rounds left. Change guns.');
+        }
+      }
+      return;
+    }
+    final locked = _currentTarget(); // judge the aim at the moment of the shot
+    _lastShot = now;
+    _shotsSinceState++;
+    _sfx.shot(gun.id);
+    _gun.shoot();
+    HapticFeedback.lightImpact();
+    if (mounted) setState(() {});
+    final shot = await client.fire();
+    if (shot.pulseId == null) {
+      if (shot.refused == 'empty') _sfx.play('empty');
       return;
     }
     if (locked == null) return; // a miss
-    client.claimHit(pulseId, locked.player.id, locked.confidence);
+    client.claimHit(shot.pulseId!, locked.player.id, locked.confidence, head: locked.head);
+  }
+
+  void _switchTo(WeaponSpec w) {
+    final me = client.me;
+    if (me == null || me.frozen || (_pendingWeapon ?? me.weapon) == w.id) return;
+    _releaseTrigger();
+    _pendingWeapon = w.id;
+    _sfx.play('switch');
+    HapticFeedback.selectionClick();
+    client.switchWeapon(w.id);
+    setState(() {});
   }
 
   @override
   void dispose() {
+    _releaseTrigger();
     _events?.cancel();
     _bannerTimer?.cancel();
+    _fxTimer?.cancel();
+    client.removeListener(_onState);
     _scanner.removeListener(_refresh);
     _scanner.dispose();
+    _sfx.dispose();
+    _gun.dispose();
     super.dispose();
   }
+
+  // ---- Screen ----
 
   @override
   Widget build(BuildContext context) {
     final room = client.room!;
     final me = client.me;
+    final gun = _gunInHand;
     final target = _currentTarget();
-    final ringColor = target != null
-        ? teamColor(target.player.team)
-        : _scanner.reading.bodyOnReticle
-            ? Colors.white
-            : Colors.white38;
-    final secs = (room.timeLeftMs / 1000).ceil();
     final frozen = me?.frozen ?? false;
     final reloading = (me?.reloadMs ?? 0) > 0;
+    final switching = _pendingWeapon != null || (me?.switchMs ?? 0) > 0;
+    final secs = (room.timeLeftMs / 1000).ceil();
+    final now = DateTime.now();
+    final hitAge = now.difference(_hitAt).inMilliseconds;
+    final hurtAge = now.difference(_hurtAt).inMilliseconds;
 
     return Scaffold(
+      backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          CameraFill(controller: _scanner.controller),
-          IgnorePointer(child: AnimatedContainer(duration: const Duration(milliseconds: 120), color: _flash)),
-          // Centre ring.
-          Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 100),
-              width: target != null ? 64 : 80,
-              height: target != null ? 64 : 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: ringColor, width: target != null ? 5 : 3),
+          widget.backdrop ?? CameraFill(controller: _scanner.controller),
+          // Red glow at the edges when you're hit.
+          if (hurtAge < 600)
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    radius: 1.1,
+                    colors: [Colors.transparent, teamRed.withValues(alpha: 0.55 * (1 - hurtAge / 600))],
+                    stops: const [0.55, 1],
+                  ),
+                ),
               ),
-              child: Center(child: Container(width: 6, height: 6, color: ringColor)),
+            ),
+          if (gun != null)
+            IgnorePointer(
+              child: GunView(weapon: gun, controller: _gun, reloading: reloading, lowered: frozen),
+            ),
+          IgnorePointer(
+            child: Center(
+              child: _Crosshair(
+                color: target != null
+                    ? (target.head ? headRed : teamColor(target.player.team))
+                    : _scanner.reading.bodyOnReticle
+                        ? Colors.white
+                        : Colors.white60,
+                locked: target != null,
+                hitAge: hitAge,
+                headHit: _hitWasHead,
+                damage: _hitDamage,
+              ),
             ),
           ),
           if (target != null)
-            Align(
-              alignment: const Alignment(0, 0.18),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ColorDot(color: target.player.color, size: 18),
-                  const SizedBox(width: 6),
-                  Text(target.player.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-                ],
+            IgnorePointer(
+              child: Align(
+                alignment: const Alignment(0, 0.32),
+                child: _Pill(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ColorDot(color: target.player.color, size: 14),
+                      const SizedBox(width: 6),
+                      Text(target.player.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      if (target.head) ...[
+                        const SizedBox(width: 8),
+                        const Text('HEAD', style: TextStyle(color: headRed, fontWeight: FontWeight.w900, fontSize: 12)),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
-          // Top bar: clock and score.
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: Stack(
                 children: [
-                  _Chip('${room.scoreRed}', teamRed),
-                  const SizedBox(width: 6),
-                  _Chip('${room.scoreBlue}', teamBlue),
-                  const Spacer(),
-                  _Chip('${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', Colors.white),
+                  // Top left: your shield.
+                  if (me != null) Align(alignment: Alignment.topLeft, child: _ShieldBar(me: me, max: room.shieldMax)),
+                  // Top middle: score and clock.
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: _Pill(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('${room.scoreRed}',
+                              style: const TextStyle(color: teamRed, fontWeight: FontWeight.w900, fontSize: 18)),
+                          const SizedBox(width: 12),
+                          Text(
+                            '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 16, fontFeatures: [FontFeature.tabularFigures()]),
+                          ),
+                          const SizedBox(width: 12),
+                          Text('${room.scoreBlue}',
+                              style: const TextStyle(color: teamBlue, fontWeight: FontWeight.w900, fontSize: 18)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // Top right: who froze whom.
+                  Align(alignment: Alignment.topRight, child: _KillFeed(lines: _feed)),
+                  // Left: gun slots.
+                  if (me != null)
+                    Align(
+                      alignment: const Alignment(-1, 0.35),
+                      child: _GunSlots(
+                        weapons: room.weapons,
+                        me: me,
+                        selected: _pendingWeapon ?? me.weapon,
+                        onPick: _switchTo,
+                      ),
+                    ),
+                  // Right: ammo, reload, trigger.
+                  if (me != null && gun != null)
+                    Align(
+                      alignment: Alignment.bottomRight,
+                      child: _TriggerPad(
+                        gun: gun,
+                        mag: math.max(0, me.mag - _shotsSinceState),
+                        spare: me.spareFor(gun),
+                        reloading: reloading,
+                        switching: switching,
+                        frozen: frozen,
+                        onDown: _pressTrigger,
+                        onUp: _releaseTrigger,
+                        onReload: () {
+                          _releaseTrigger();
+                          client.reload();
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
           if (_banner.isNotEmpty)
-            Align(
-              alignment: const Alignment(0, -0.6),
-              child: Text(_banner, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, shadows: [Shadow(blurRadius: 8)])),
-            ),
-          if (_scanner.error != null)
-            Center(child: Text(_scanner.error!, style: const TextStyle(color: neonPink))),
-          // Bottom: shield, ammo, buttons.
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (me != null) ...[
-                      LinearProgressIndicator(
-                        value: me.shield / room.shieldMax,
-                        minHeight: 10,
-                        color: teamColor(me.team),
-                        backgroundColor: Colors.white24,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          for (var i = 0; i < room.magSize; i++)
-                            Container(
-                              width: 10,
-                              height: 18,
-                              margin: const EdgeInsets.symmetric(horizontal: 2),
-                              decoration: BoxDecoration(
-                                color: i < me.ammo ? neonCyan : Colors.white24,
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        IconButton.filledTonal(
-                          onPressed: frozen || reloading ? null : client.reload,
-                          icon: const Icon(Icons.autorenew),
-                          tooltip: 'Reload',
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SizedBox(
-                            height: 72,
-                            child: FilledButton(
-                              onPressed: frozen || reloading ? null : _pulse,
-                              style: FilledButton.styleFrom(backgroundColor: neonPink),
-                              child: Text(
-                                frozen ? 'FROZEN' : reloading ? 'RELOADING' : 'PULSE',
-                                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: 3),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${_scanner.fps.toStringAsFixed(0)} fps',
-                      style: const TextStyle(fontSize: 11, color: Colors.white38),
-                    ),
-                  ],
+            IgnorePointer(
+              child: Align(
+                alignment: const Alignment(0, -0.55),
+                child: Text(
+                  _banner,
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, shadows: [Shadow(blurRadius: 10)]),
                 ),
               ),
             ),
-          ),
+          if (_scanner.error != null) Center(child: Text(_scanner.error!, style: const TextStyle(color: neonPink))),
           if (frozen)
             IgnorePointer(
               child: ColoredBox(
-                color: const Color(0x8822E4FF),
+                color: const Color(0x7722E4FF),
                 child: Center(
                   child: Text(
                     'FROZEN\n${(me!.frozenMs / 1000).ceil()}',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900),
+                    style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, height: 1.1),
                   ),
                 ),
               ),
             ),
           if (!client.connected)
             const Align(
-              alignment: Alignment(0, -0.8),
+              alignment: Alignment(0, -0.75),
               child: Text('Reconnecting...', style: TextStyle(color: neonPink, fontSize: 18)),
             ),
         ],
@@ -280,15 +431,401 @@ class _GameViewState extends State<GameView> {
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip(this.text, this.color);
-  final String text;
+const headRed = Color(0xFFFF5A3C);
+
+/// The centre ring. It tightens when it's on someone, and flashes a hit
+/// marker (red for a headshot) with the damage when a shot lands.
+class _Crosshair extends StatelessWidget {
+  const _Crosshair({
+    required this.color,
+    required this.locked,
+    required this.hitAge,
+    required this.headHit,
+    required this.damage,
+  });
+
   final Color color;
+  final bool locked;
+  final int hitAge;
+  final bool headHit;
+  final int damage;
+
+  @override
+  Widget build(BuildContext context) {
+    final showHit = hitAge < 700;
+    final hitFade = showHit ? (1 - hitAge / 700) : 0.0;
+    return SizedBox(
+      width: 160,
+      height: 160,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          CustomPaint(size: const Size(160, 160), painter: _RingPainter(color: color, tight: locked)),
+          if (showHit)
+            CustomPaint(
+              size: const Size(160, 160),
+              painter: _HitMarkerPainter(color: headHit ? const Color(0xFFFF3B30) : Colors.white, fade: hitFade),
+            ),
+          if (showHit && damage > 0)
+            Positioned(
+              left: 96,
+              top: 40 - hitAge / 25,
+              child: Opacity(
+                opacity: hitFade,
+                child: Text(
+                  '$damage',
+                  style: TextStyle(
+                    fontSize: headHit ? 24 : 18,
+                    fontWeight: FontWeight.w900,
+                    color: headHit ? headRed : Colors.white,
+                    shadows: const [Shadow(blurRadius: 6)],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter({required this.color, required this.tight});
+  final Color color;
+  final bool tight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final shadow = Paint()
+      ..color = Colors.black54
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5;
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = tight ? 3 : 2
+      ..strokeCap = StrokeCap.round;
+    final r = tight ? 26.0 : 34.0;
+    for (final p in [shadow, line]) {
+      canvas.drawCircle(c, r, p);
+      final gap = r + 6, len = tight ? 10.0 : 8.0;
+      for (final d in const [Offset(1, 0), Offset(-1, 0), Offset(0, 1), Offset(0, -1)]) {
+        canvas.drawLine(c + d * gap, c + d * (gap + len), p);
+      }
+    }
+    canvas.drawCircle(c, 2.5, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.color != color || old.tight != tight;
+}
+
+class _HitMarkerPainter extends CustomPainter {
+  _HitMarkerPainter({required this.color, required this.fade});
+  final Color color;
+  final double fade;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final p = Paint()
+      ..color = color.withValues(alpha: fade)
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round;
+    for (final d in const [Offset(1, 1), Offset(-1, 1), Offset(1, -1), Offset(-1, -1)]) {
+      canvas.drawLine(c + d * 9, c + d * 20, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HitMarkerPainter old) => old.fade != fade || old.color != color;
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill({required this.child});
+  final Widget child;
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
-        child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 18)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xAA0B0F1A),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white12),
+        ),
+        child: child,
+      );
+}
+
+class _ShieldBar extends StatelessWidget {
+  const _ShieldBar({required this.me, required this.max});
+  final PlayerState me;
+  final int max;
+
+  @override
+  Widget build(BuildContext context) {
+    final share = (me.shield / max).clamp(0.0, 1.0);
+    final color = share > 0.5
+        ? teamColor(me.team)
+        : share > 0.25
+            ? const Color(0xFFFFB340)
+            : teamRed;
+    return _Pill(
+      child: SizedBox(
+        width: 170,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(me.name,
+                      overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                ),
+                Text('${me.shield}', style: TextStyle(color: color, fontWeight: FontWeight.w900)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: share, minHeight: 8, color: color, backgroundColor: Colors.white12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KillFeed extends StatelessWidget {
+  const _KillFeed({required this.lines});
+  final List<_FeedLine> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final l in lines)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: _Pill(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(l.shooter?.name ?? '?',
+                      style: TextStyle(
+                          color: teamColor(l.shooter?.team ?? ''), fontWeight: FontWeight.w700, fontSize: 12)),
+                  Text('  ${l.weapon}  ', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                  if (l.headshot) const Icon(Icons.gps_fixed, size: 13, color: headRed),
+                  if (l.headshot) const SizedBox(width: 4),
+                  Text(l.target?.name ?? '?',
+                      style:
+                          TextStyle(color: teamColor(l.target?.team ?? ''), fontWeight: FontWeight.w700, fontSize: 12)),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The four guns down the left edge. Tap one to change to it.
+class _GunSlots extends StatelessWidget {
+  const _GunSlots({required this.weapons, required this.me, required this.selected, required this.onPick});
+  final List<WeaponSpec> weapons;
+  final PlayerState me;
+  final String selected;
+  final void Function(WeaponSpec) onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final w in weapons)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: GestureDetector(
+              onTap: () => onPick(w),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 104,
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 3),
+                decoration: BoxDecoration(
+                  color: selected == w.id ? w.look.accent.withValues(alpha: 0.22) : const Color(0xAA0B0F1A),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: selected == w.id ? w.look.accent : Colors.white12, width: selected == w.id ? 2 : 1),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      height: 22,
+                      child: Image.asset(w.look.asset, fit: BoxFit.contain, alignment: Alignment.centerLeft),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(w.name.split(' ').first.toUpperCase(),
+                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                        ),
+                        Text('${me.mags[w.id] ?? 0}',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: (me.mags[w.id] ?? 0) == 0 ? teamRed : Colors.white70)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Bottom right: the ammo count, a reload button and the trigger. Automatic
+/// guns keep firing while the trigger is held.
+class _TriggerPad extends StatelessWidget {
+  const _TriggerPad({
+    required this.gun,
+    required this.mag,
+    required this.spare,
+    required this.reloading,
+    required this.switching,
+    required this.frozen,
+    required this.onDown,
+    required this.onUp,
+    required this.onReload,
+  });
+
+  final WeaponSpec gun;
+  final int mag;
+  final int spare;
+  final bool reloading;
+  final bool switching;
+  final bool frozen;
+  final VoidCallback onDown;
+  final VoidCallback onUp;
+  final VoidCallback onReload;
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = frozen || reloading || switching;
+    final accent = gun.look.accent;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        _Pill(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text('${gun.name}  ·  ${gun.caliber}${gun.auto ? '  ·  AUTO' : ''}',
+                  style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    reloading ? '--' : '$mag',
+                    style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      color: mag <= gun.magSize ~/ 4 ? const Color(0xFFFFB340) : Colors.white,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Text(' / $spare',
+                      style: const TextStyle(fontSize: 15, color: Colors.white60, fontWeight: FontWeight.w700)),
+                ],
+              ),
+              if (reloading)
+                const Text('RELOADING', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 2)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            _RoundButton(
+              size: 54,
+              color: Colors.white,
+              onTap: busy || mag == gun.magSize || spare == 0 ? null : onReload,
+              child: const Icon(Icons.autorenew, size: 26),
+            ),
+            const SizedBox(width: 12),
+            Listener(
+              onPointerDown: busy ? null : (_) => onDown(),
+              onPointerUp: (_) => onUp(),
+              onPointerCancel: (_) => onUp(),
+              child: Container(
+                width: 104,
+                height: 104,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(colors: [
+                    (busy ? Colors.white24 : accent).withValues(alpha: 0.55),
+                    (busy ? Colors.white10 : accent).withValues(alpha: 0.18),
+                  ]),
+                  border: Border.all(color: busy ? Colors.white24 : accent, width: 3),
+                  boxShadow: busy ? null : [BoxShadow(color: accent.withValues(alpha: 0.4), blurRadius: 18)],
+                ),
+                child: Center(
+                  child: Text(
+                    frozen
+                        ? 'FROZEN'
+                        : switching
+                            ? '...'
+                            : reloading
+                                ? 'WAIT'
+                                : 'FIRE',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 2),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({required this.size, required this.color, required this.child, this.onTap});
+  final double size;
+  final Color color;
+  final Widget child;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: Opacity(
+          opacity: onTap == null ? 0.4 : 1,
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xAA0B0F1A),
+              border: Border.all(color: color.withValues(alpha: 0.5), width: 2),
+            ),
+            child: Center(child: child),
+          ),
+        ),
       );
 }

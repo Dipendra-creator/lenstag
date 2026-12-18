@@ -2,6 +2,7 @@
 // watch a whole round without phones:  npm run bots
 
 import { startServer } from "./server.js";
+import { WEAPONS, type WeaponId } from "./weapons.js";
 import { TestClient } from "./client.js";
 
 const ROUND_MS = 15_000;
@@ -42,7 +43,9 @@ host.ws.on("message", (raw) => {
   const m = JSON.parse(raw.toString());
   if (m.t === "tagged") {
     console.log(
-      `  ${nameOf(m.shooterId)} tagged ${nameOf(m.targetId)}` +
+      `  ${nameOf(m.shooterId)} hit ${nameOf(m.targetId)} with the ${WEAPONS[m.weapon as WeaponId]?.name ?? m.weapon}` +
+        (m.part === "head" ? " (HEADSHOT)" : "") +
+        ` for ${m.damage}` +
         (m.frozen ? "  -> FROZEN" : `  (shield ${m.targetShield})`),
     );
   }
@@ -52,14 +55,19 @@ const loops = bots.map((b) =>
   (async () => {
     while (b.state?.phase === "playing") {
       await new Promise((r) => setTimeout(r, 300 + Math.random() * 500));
+      if (Math.random() < 0.08) {
+        const guns = ["viper", "hornet", "falcon", "longbow"];
+        b.send({ t: "weapon", weapon: guns[Math.floor(Math.random() * guns.length)] });
+        continue;
+      }
       const reply = await b.ask({ t: "fire" }, "fired", "denied").catch(() => null);
-      if (reply?.t === "denied" && reply.reason === "empty") b.send({ t: "reload" });
       if (reply?.t !== "fired" || Math.random() < 0.45) continue; // a miss
       const me = b.state.players.find((p: any) => p.id === b.playerId);
       const foes = b.state.players.filter((p: any) => p.team !== me.team && p.frozenMs === 0);
       if (!foes.length) continue;
       const target = foes[Math.floor(Math.random() * foes.length)];
-      b.send({ t: "hit", pulseId: reply.pulseId, targetId: target.id, confidence: 0.85 });
+      const part = Math.random() < 0.2 ? "head" : "body";
+      b.send({ t: "hit", pulseId: reply.pulseId, targetId: target.id, confidence: 0.85, part });
     }
   })(),
 );
@@ -71,7 +79,7 @@ const s = host.state;
 console.log(`\nRound over. Red ${s.score.red} : Blue ${s.score.blue}`);
 for (const p of s.players) {
   const acc = p.pulses ? Math.round((100 * p.hits) / p.pulses) : 0;
-  console.log(`  ${p.name.padEnd(6)} ${p.team.padEnd(4)} tags ${p.tags}  hits ${p.hits}/${p.pulses} (${acc}%)`);
+  console.log(`  ${p.name.padEnd(6)} ${p.team.padEnd(4)} tags ${p.tags}  hits ${p.hits}/${p.pulses} (${acc}%)  headshots ${p.headshots}`);
 }
 bots.forEach((b) => b.close());
 await server.close();

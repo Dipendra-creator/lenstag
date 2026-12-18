@@ -1,3 +1,4 @@
+import '../game/weapons.dart';
 import '../vision/color_math.dart';
 
 enum Phase { lobby, playing, ended }
@@ -11,10 +12,18 @@ class PlayerState {
         connected = j['connected'] as bool? ?? true,
         shield = (j['shield'] as num).toInt(),
         frozenMs = (j['frozenMs'] as num).toInt(),
-        ammo = (j['ammo'] as num).toInt(),
+        weapon = j['weapon'] as String,
+        mags = {
+          for (final e in (j['mags'] as Map).entries) e.key as String: (e.value as num).toInt(),
+        },
+        reserve = {
+          for (final e in (j['reserve'] as Map).entries) e.key as String: (e.value as num).toInt(),
+        },
         reloadMs = (j['reloadMs'] as num).toInt(),
+        switchMs = (j['switchMs'] as num? ?? 0).toInt(),
         pulses = (j['pulses'] as num).toInt(),
         hits = (j['hits'] as num).toInt(),
+        headshots = (j['headshots'] as num? ?? 0).toInt(),
         tags = (j['tags'] as num).toInt(),
         frozenCount = (j['frozenCount'] as num).toInt(),
         suspect = j['suspect'] as bool? ?? false;
@@ -26,15 +35,24 @@ class PlayerState {
   final bool connected;
   final int shield;
   final int frozenMs;
-  final int ammo;
+  /// The gun in hand, and rounds left in each gun's magazine.
+  final String weapon;
+  final Map<String, int> mags;
+
+  /// Spare rounds by calibre (9mm, 5.56mm, 7.62mm), shared by guns that use it.
+  final Map<String, int> reserve;
   final int reloadMs;
+  final int switchMs;
   final int pulses;
   final int hits;
+  final int headshots;
   final int tags;
   final int frozenCount;
   final bool suspect;
 
   bool get frozen => frozenMs > 0;
+  int get mag => mags[weapon] ?? 0;
+  int spareFor(WeaponSpec w) => reserve[w.caliber] ?? 0;
   int get accuracy => pulses == 0 ? 0 : (100 * hits / pulses).round();
 }
 
@@ -47,7 +65,9 @@ class RoomState {
         scoreRed = ((j['score'] as Map)['red'] as num).toInt(),
         scoreBlue = ((j['score'] as Map)['blue'] as num).toInt(),
         shieldMax = ((j['rules'] as Map)['shieldMax'] as num).toInt(),
-        magSize = ((j['rules'] as Map)['magSize'] as num).toInt(),
+        weapons = [
+          for (final w in (j['rules'] as Map)['weapons'] as List) WeaponSpec.fromJson(w as Map<String, dynamic>),
+        ],
         minConfidence = ((j['rules'] as Map)['minConfidence'] as num).toDouble(),
         players = [
           for (final p in j['players'] as List) PlayerState.fromJson(p as Map<String, dynamic>),
@@ -60,9 +80,16 @@ class RoomState {
   final int scoreRed;
   final int scoreBlue;
   final int shieldMax;
-  final int magSize;
+  final List<WeaponSpec> weapons;
   final double minConfidence;
   final List<PlayerState> players;
+
+  WeaponSpec? weapon(String id) {
+    for (final w in weapons) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
 
   PlayerState? player(String id) {
     for (final p in players) {
@@ -86,7 +113,9 @@ String reasonText(String reason) => switch (reason) {
       'not_host' => 'Only the host can start.',
       'frozen' => 'You are frozen.',
       'reloading' => 'Reloading...',
-      'empty' => 'Out of pulses. Reload!',
+      'switching' => 'Switching guns...',
+      'empty' => 'Magazine empty.',
+      'no_ammo' => 'No spare rounds for this gun.',
       'too_fast' => 'Too fast.',
       _ => reason.replaceAll('_', ' '),
     };

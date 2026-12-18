@@ -24,12 +24,21 @@ test("two phones play a tag over WebSockets", async () => {
     await a.ask({ t: "start" }, "started");
     await started;
 
-    const fired = await a.ask({ t: "fire" }, "fired");
+    const fired = await a.ask({ t: "fire", seq: 7 }, "fired");
+    assert.equal(fired.weapon, "falcon");
+    assert.equal(fired.seq, 7);
     const tagged = b.next((m) => m.t === "tagged");
-    a.send({ t: "hit", pulseId: fired.pulseId, targetId: b.playerId, confidence: 0.9 });
+    a.send({ t: "hit", pulseId: fired.pulseId, targetId: b.playerId, confidence: 0.9, part: "head" });
     const event = await tagged;
     assert.equal(event.targetId, b.playerId);
-    assert.equal(event.targetShield, 75);
+    assert.equal(event.part, "head");
+    assert.equal(event.damage, 39);
+    assert.equal(event.targetShield, 61);
+
+    const switched = await a.ask({ t: "weapon", weapon: "longbow" }, "state");
+    const meNow = switched.room.players.find((p: any) => p.id === a.playerId);
+    assert.equal(meNow.weapon, "longbow");
+    assert.equal(switched.room.rules.weapons.length, 4);
 
     const again = await a.ask(
       { t: "hit", pulseId: fired.pulseId, targetId: b.playerId, confidence: 0.9 },

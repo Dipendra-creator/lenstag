@@ -15,12 +15,16 @@ class FrameBuffer {
   final bool isNv21;
 
   /// Average RGB of a square patch of side [size] at the frame's centre.
-  (int, int, int) sampleCenter({int size = 16}) {
+  (int, int, int) sampleCenter({int size = 16}) => sampleAt(width ~/ 2, height ~/ 2, size: size);
+
+  /// Average RGB of a square patch of side [size] centred on ([cx], [cy]).
+  /// Parts of the patch outside the frame are skipped.
+  (int, int, int) sampleAt(int cx, int cy, {int size = 16}) {
     final half = size ~/ 2;
-    final cx = width ~/ 2, cy = height ~/ 2;
+    final step = size > 24 ? 3 : 2;
     var r = 0, g = 0, b = 0, n = 0;
-    for (var y = cy - half; y < cy + half; y += 2) {
-      for (var x = cx - half; x < cx + half; x += 2) {
+    for (var y = cy - half; y < cy + half; y += step) {
+      for (var x = cx - half; x < cx + half; x += step) {
         if (x < 0 || y < 0 || x >= width || y >= height) continue;
         final (pr, pg, pb) = isNv21 ? _nv21Pixel(x, y) : _bgraPixel(x, y);
         r += pr;

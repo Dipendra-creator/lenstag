@@ -14,12 +14,15 @@ class CameraFill extends StatelessWidget {
       return const ColoredBox(color: Colors.black, child: Center(child: CircularProgressIndicator()));
     }
     final size = c.value.previewSize!;
+    // previewSize is always given wide; the preview widget turns itself to
+    // match the screen, so size the box the same way round as the screen.
+    final wide = MediaQuery.orientationOf(context) == Orientation.landscape;
+    final long = size.longestSide, short = size.shortestSide;
     return ClipRect(
       child: SizedBox.expand(
         child: FittedBox(
           fit: BoxFit.cover,
-          // previewSize is landscape; the app is portrait.
-          child: SizedBox(width: size.height, height: size.width, child: CameraPreview(c)),
+          child: SizedBox(width: wide ? long : short, height: wide ? short : long, child: CameraPreview(c)),
         ),
       ),
     );

@@ -2,6 +2,12 @@
 #
 # - Push a tag like v0.2.0 to make a release named after it.
 # - Or run it by hand from the Actions tab ("Run workflow") and give a tag.
+# - Every push to main that touches the app builds and launch-checks it too,
+#   without making a release.
+#
+# Before anything is published, the release APK is installed and opened on
+# Android emulators at several versions (8.0, 11, 14 and 15). If the app
+# closes on any of them, nothing is released.
 #
 # Only the repository's own GITHUB_TOKEN is used. The APK is signed with the
 # build machine's throwaway debug key, so it installs on any Android phone
@@ -12,12 +18,18 @@ name: Android APK
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: ["app/**", ".github/workflows/android-apk.yml", ".github/scripts/**"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create, e.g. v0.2.0"
+        description: "Release tag to create, e.g. v0.3.0"
         required: true
-        default: "v0.2.0"
+        default: "v0.3.0"
+      publish:
+        description: "Publish a release (off: only build and launch-check)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -34,7 +46,7 @@ jobs:
       run:
         working-directory: app
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || 'main') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,7 +70,10 @@ jobs:
           flutter test
 
       - name: Build the APK
-        run: flutter build apk --release --build-name "${TAG#v}" --build-number "${{ github.run_number }}"
+        run: |
+          name="${TAG#v}"
+          [ "$name" = main ] && name="0.0.0"
+          flutter build apk --release --build-name "$name" --build-number "${{ github.run_number }}"
 
       - name: Name the APK
         run: |
@@ -68,10 +83,67 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lenstag-${{ env.TAG }}
+          name: apk
           path: dist/*
 
+  launch-check:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 30, 34, 35]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: dist
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Open LensTag on Android API ${{ matrix.api }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
+          disable-animations: true
+          script: bash .github/scripts/launch-check.sh "$(ls dist/*.apk | head -1)" out-${{ matrix.api }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-api-${{ matrix.api }}
+          path: out-${{ matrix.api }}/
+
+  release:
+    needs: [apk, launch-check]
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Skip when asked not to publish
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        run: echo "Built and launch-checked; not publishing."
+
+      - uses: actions/download-artifact@v4
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        with:
+          name: apk
+          path: dist
+
       - name: Publish the release
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
@@ -79,7 +151,7 @@ jobs:
           name: LensTag ${{ env.TAG }}
           files: dist/*
           body: |
-            Android test build of LensTag.
+            Android test build of LensTag. Before this release was made, the APK was installed and opened on Android emulators running Android 8.0, 11, 14 and 15.
 
             **Install:** download `lenstag-${{ env.TAG }}.apk` on your Android phone, open it, and allow installs from this source when Android asks. If an older LensTag is installed and the update won't install, uninstall the old one first (each build is signed with a fresh test key).
 

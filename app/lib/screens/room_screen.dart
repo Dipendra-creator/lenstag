@@ -9,8 +9,11 @@ import 'game_view.dart';
 
 /// One screen for the whole life of a room: lobby, round, results.
 class RoomScreen extends StatelessWidget {
-  const RoomScreen({super.key, required this.client});
+  const RoomScreen({super.key, required this.client, this.wifi});
   final GameClient client;
+
+  /// Set for a game on this Wi-Fi with no server.
+  final WifiNote? wifi;
 
   @override
   Widget build(BuildContext context) {
@@ -18,6 +21,7 @@ class RoomScreen extends StatelessWidget {
       listenable: client,
       builder: (context, _) {
         final room = client.room;
+        if (client.lost) return const _Lost();
         if (room == null) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
@@ -26,7 +30,7 @@ class RoomScreen extends StatelessWidget {
             if (didPop) client.leave();
           },
           child: switch (room.phase) {
-            Phase.lobby => _Lobby(client: client, room: room),
+            Phase.lobby => _Lobby(client: client, room: room, wifi: wifi),
             Phase.playing => GameView(client: client),
             Phase.ended => _Results(client: client, room: room),
           },
@@ -36,10 +40,97 @@ class RoomScreen extends StatelessWidget {
   }
 }
 
+/// What the lobby says about a game on this Wi-Fi.
+class WifiNote {
+  const WifiNote({required this.hosting, this.hostName = '', this.address});
+  final bool hosting;
+  final String hostName;
+
+  /// This phone's Wi-Fi address, when it hosts.
+  final String? address;
+}
+
+class _Lost extends StatelessWidget {
+  const _Lost();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.wifi_off, size: 48, color: neonPink),
+              const SizedBox(height: 12),
+              const Text(
+                'Lost the game. The phone running it may have closed LensTag or gone out of Wi-Fi range.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WifiCard extends StatelessWidget {
+  const _WifiCard({required this.note, required this.alone});
+  final WifiNote note;
+  final bool alone;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = note.hosting
+        ? [
+            'Game on this Wi-Fi. Phones on the same Wi-Fi that open LensTag join this lobby by themselves.',
+            'Keep LensTag open on this phone: it runs the game for everyone.',
+            if (note.address != null)
+              "If a phone doesn't find this game by itself, it can open 'Play through a server instead' "
+                  'and use ${note.address} with the room code above.',
+            if (alone)
+              "Nobody yet? Some Wi-Fi (guest or office networks) stops phones from seeing each other. "
+                  'A phone hotspot always works: one phone turns its hotspot on and everyone connects to it.',
+          ]
+        : [
+            "Game on this Wi-Fi, run by ${note.hostName}'s phone. If that phone closes LensTag, the game ends.",
+          ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.wifi, color: neonCyan),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final l in lines)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(l, style: const TextStyle(color: Colors.white70)),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _Lobby extends StatelessWidget {
-  const _Lobby({required this.client, required this.room});
+  const _Lobby({required this.client, required this.room, this.wifi});
   final GameClient client;
   final RoomState room;
+  final WifiNote? wifi;
 
   Future<void> _start(BuildContext context) async {
     final ok = await showDialog<bool>(
@@ -67,6 +158,10 @@ class _Lobby extends StatelessWidget {
           ),
           if (!client.connected)
             const Text('Reconnecting...', textAlign: TextAlign.center, style: TextStyle(color: neonPink)),
+          if (wifi != null) ...[
+            const SizedBox(height: 8),
+            _WifiCard(note: wifi!, alone: room.players.length < 2),
+          ],
           const SizedBox(height: 16),
           for (final team in const ['red', 'blue']) ...[
             Text(

@@ -14,8 +14,10 @@
 **LensTag** is a team tag game you play outside with real phones.<br>
 Everyone wears one bright colour, splits into a Red side and a Blue side, picks from four
 on-screen guns, and tags the other side by putting the ring on them and pressing **FIRE**.
-Hit the head for extra damage. The phone sees the player, a small server referees every shot,
-and nobody needs a toy gun, a vest or any extra hardware. You play with the phone held sideways.
+Hit the head for extra damage. The phone sees the player, a referee checks every shot, and
+nobody needs a toy gun, a vest or any extra hardware. You play with the phone held sideways.
+On one Wi-Fi, the phones find each other by themselves and one of them runs the game, so no
+computer or server is needed.
 
 [Download APK](#download-the-apk) ·
 [Features](#features) ·
@@ -51,8 +53,8 @@ Android test builds are on the [Releases](../../releases) page.
 1. On your Android phone, open the newest release and download `lenstag-vX.Y.Z.apk`.
 2. Open the file. Android asks whether to allow installs from your browser or file app; allow it
    for this one install.
-3. Start the server on a computer on the same Wi-Fi ([Quick start](#1-run-the-server)), then enter
-   the address it prints in the app.
+3. Get everyone on the same Wi-Fi (or one phone's hotspot), open LensTag, enter a name and tap
+   **Play on this Wi-Fi**. See [Playing](#playing).
 
 Each build is signed with a fresh test key, so if an update won't install over an older LensTag,
 uninstall the old one first. A new build is made by
@@ -198,6 +200,31 @@ All messages are small JSON objects with a `t` field. The full list is in
 
 ---
 
+### Playing on one Wi-Fi, with no server
+
+<img src="docs/media/wifi.svg" alt="Three phones on one Wi-Fi: the host phone sends a beacon every second, the others hear it, connect to the host phone and land in its lobby; the host phone runs the referee" width="100%">
+
+- **Finding each other.** A phone hosting a game sends a small UDP broadcast (a beacon) on port
+  47801 about once a second: the room code, the port, the host's name and the player count. A
+  phone that is looking listens for beacons and also sends a probe that hosts answer at once.
+  Android drops broadcasts to save battery, so the app holds a Wi-Fi multicast lock only while it
+  looks for or hosts a game.
+- **One lobby.** **Play on this Wi-Fi** joins the open game it hears. If it hears none within
+  about two seconds, that phone hosts. If two phones start hosting at the same moment, the one
+  with fewer players (or the newer one) moves itself into the other's lobby. With **Join Wi-Fi
+  games by myself** on, opening the app goes straight into a lobby being hosted on that Wi-Fi.
+- **The host phone is the referee.** [`app/lib/local/referee.dart`](app/lib/local/referee.dart)
+  is a port of the server's rules, and [`local_server.dart`](app/lib/local/local_server.dart)
+  speaks the same WebSocket messages on port 47800, so the rest of the app can't tell a phone
+  from the Node server. If the host closes LensTag, the game ends for everyone.
+- **When the Wi-Fi gets in the way.** Guest and office Wi-Fi often stop devices from seeing each
+  other ("client" or "AP isolation"). The app then says it found a game but couldn't connect, or
+  the host sees nobody arrive. A phone hotspot always works: one phone turns it on and everyone
+  joins it. The host's lobby also shows its address, which another phone can type under **Play
+  through a server instead**.
+
+---
+
 ## Rules
 
 | | |
@@ -218,9 +245,11 @@ The rules live in `DEFAULT_RULES` in [server/src/game.ts](server/src/game.ts) an
 
 ## Quick start
 
-### 1. Run the server
+### 1. Run the server (optional)
 
-Any computer with **Node.js 20+** on the same Wi-Fi as the phones.
+Phones on one Wi-Fi don't need it ([Playing on one Wi-Fi](#playing-on-one-wi-fi-with-no-server)).
+Run it for phones on different networks, or to watch bot matches. Any computer with
+**Node.js 20+** works.
 
 ```bash
 cd server
@@ -241,7 +270,7 @@ the Android SDK, turn on USB debugging on the phone, then:
 ```bash
 cd app
 flutter pub get
-flutter test      # 20 tests: colour, head and chest aim, landscape camera maths, guns
+flutter test      # 26 tests: colour, head and chest aim, landscape camera maths, guns, Wi-Fi play
 flutter run       # with the phone plugged in
 ```
 
@@ -264,8 +293,11 @@ Then `flutter run` with the iPhone connected.
 
 ## Playing
 
-1. One player taps **Host a room** and reads out the 4-letter code. Everyone else enters the
-   server address once, then the code, and taps **Join**.
+1. Everyone joins the same Wi-Fi (or one phone's hotspot), opens LensTag, enters a name and taps
+   **Play on this Wi-Fi**. The first phone hosts and everyone else lands in its lobby. Keep
+   LensTag open on the host phone: it runs the game. With a server instead, open **Play through
+   a server instead**: one player taps **Host a room** and reads out the 4-letter code, and
+   everyone else enters the server address and the code and taps **Join**.
 2. Everyone wears one bright item in a colour nobody else has, taps **Scan my colour** and fills
    the square with it from about one step away.
 3. Switch sides if you need to. The host taps **Start round** and ticks the safety check.
@@ -292,11 +324,12 @@ The same list is on the home screen.
 app/                   Flutter app for Android and iPhone
   lib/vision/          colour maths, head and chest boxes, frame sampling, TargetScanner (camera + ML Kit)
   lib/net/             GameClient (WebSocket, auto-rejoin) and room models
+  lib/local/           Wi-Fi play: beacons, the referee and game server that run on the host phone
   lib/game/            gun specs and art settings, sound effects
   lib/widgets/         the animated gun (recoil, flash, cases), camera view
   lib/screens/         home, lobby and results, colour scan, game view
   assets/              gun pictures and sound effects, made for LensTag
-  test/                20 tests
+  test/                26 tests
 server/                Node.js + TypeScript referee
   src/game.ts          rooms and rules, with an injectable clock
   src/weapons.ts       the four guns and their calibres
@@ -328,12 +361,15 @@ Things to check the first time it runs on real phones:
   tuning with real shirts in sunlight and shade.
 - **Range.** Note the distance where tags stop working, and whether two people overlapping
   ever gives the wrong name.
+- **Wi-Fi play.** Check that three or more phones on home Wi-Fi all land in one lobby, then try a
+  phone hotspot. Note how long finding takes, and what happens when the host's screen turns off.
 
 [docs/PLAN.md](docs/PLAN.md) has the full test plan.
 
 ## Roadmap
 
 - First play test with 4 to 6 friends, then tune the colour and pose thresholds.
-- Hosted rooms so people don't need a laptop on the same Wi-Fi.
+- Hosted rooms for phones that aren't on the same Wi-Fi.
+- Bonjour discovery for iPhone, which needs Apple's permission to send Wi-Fi broadcasts.
 - Short replays of your best tag.
 - More modes, such as capture the flag and free-for-all.

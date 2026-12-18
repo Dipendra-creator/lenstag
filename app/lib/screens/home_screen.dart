@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../local/lan.dart';
+import '../local/wifi_play.dart';
 import '../main.dart';
 import '../net/game_client.dart';
 import 'room_screen.dart';
 
-/// Name, server address, and Host or Join.
+/// Name, then play on this Wi-Fi (no server needed), or through a server.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -20,13 +24,149 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Listens for games on this Wi-Fi the whole time the app is open.
+  LanNode? _node;
+  StreamSubscription<List<LanGame>>? _nodeSub;
+  List<LanGame> _games = const [];
+
+  /// Join a Wi-Fi game by itself as soon as one turns up (once per app start).
+  bool _autoJoin = true;
+  bool _autoTried = false;
+  bool _savedName = false;
+  bool _inRoom = false;
+
   @override
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       _name.text = p.getString('name') ?? '';
       _server.text = p.getString('server') ?? 'ws://192.168.1.10:8080';
+      _savedName = _name.text.trim().isNotEmpty;
+      if (mounted) setState(() => _autoJoin = p.getBool('autoJoinWifi') ?? true);
+      _maybeAutoJoin();
     });
+    _openNode();
+  }
+
+  Future<void> _openNode() async {
+    try {
+      final node = await LanNode.open();
+      if (!mounted) {
+        await node.close();
+        return;
+      }
+      _node = node;
+      _nodeSub = node.changes.listen((games) {
+        if (!mounted) return;
+        setState(() => _games = games);
+        _maybeAutoJoin();
+      });
+    } catch (_) {
+      // No Wi-Fi socket (for example the port is busy). The button still tries.
+    }
+  }
+
+  @override
+  void dispose() {
+    _nodeSub?.cancel();
+    _node?.close();
+    super.dispose();
+  }
+
+  void _maybeAutoJoin() {
+    if (!_autoJoin || _autoTried || !_savedName || _busy || _inRoom) return;
+    LanGame? open;
+    for (final g in _games) {
+      if (g.open) {
+        open = g;
+        break;
+      }
+    }
+    if (open == null) return;
+    _autoTried = true;
+    _wifi(join: open);
+  }
+
+  Future<String?> _checkName() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Please enter your name.');
+      return null;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('name', name);
+    return name;
+  }
+
+  /// Joins [join], or with no game given, finds or hosts one on this Wi-Fi.
+  Future<void> _wifi({LanGame? join}) async {
+    final name = await _checkName();
+    if (name == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    WifiSeat seat;
+    try {
+      var node = _node;
+      if (node == null) {
+        await _openNode();
+        node = _node;
+      }
+      if (join != null) {
+        seat = await joinWifiGame(join, name);
+      } else if (node == null) {
+        throw WifiProblem("Couldn't look for games on this Wi-Fi. Close other game apps and try again.");
+      } else {
+        seat = await playOnWifi(node, name);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is WifiProblem ? e.message : 'Something went wrong. Try again.';
+        });
+      }
+      return;
+    }
+    if (!mounted) return seat.close();
+    setState(() => _busy = false);
+    final host = seat.hostName;
+    final note = WifiNote(
+      hosting: seat.hosting,
+      hostName: host,
+      address: seat.addresses.isEmpty
+          ? null
+          : seat.addresses.map((a) => 'ws://${a.address}:${seat.server?.port}').join(' or '),
+    );
+    final better = await _enterRoom(seat.client, note: note, seat: seat);
+    _node?.host(null);
+    await seat.close();
+    if (better != null && mounted) await _wifi(join: better);
+  }
+
+  /// Shows the room until the player leaves. Returns another Wi-Fi game to move
+  /// to when two phones both started hosting at once.
+  Future<LanGame?> _enterRoom(GameClient client, {WifiNote? note, WifiSeat? seat}) async {
+    final nav = Navigator.of(context);
+    final route = MaterialPageRoute<LanGame>(builder: (_) => RoomScreen(client: client, wifi: note));
+    _inRoom = true;
+    final node = _node;
+    node?.quiet = seat != null && !seat.hosting;
+    StreamSubscription<List<LanGame>>? watch;
+    if (node != null && seat != null && seat.hosting) {
+      watch = node.changes.listen((_) {
+        final g = betterGameThan(node, seat);
+        if (g == null || !route.isActive) return;
+        nav.popUntil((r) => r == route);
+        nav.pop(g);
+      });
+    }
+    final result = await nav.push(route);
+    await watch?.cancel();
+    node?.quiet = false;
+    _inRoom = false;
+    return result;
   }
 
   Future<void> _go({required bool host}) async {
@@ -63,7 +203,7 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
     setState(() => _busy = false);
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RoomScreen(client: client)));
+    await _enterRoom(client);
     client.dispose();
   }
 
@@ -92,39 +232,89 @@ class _HomeScreenState extends State<HomeScreen> {
               decoration: const InputDecoration(labelText: 'Your name', border: OutlineInputBorder()),
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: _server,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Server address',
-                helperText: 'Shown when the server starts, e.g. ws://192.168.1.10:8080',
-                border: OutlineInputBorder(),
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _wifi(),
+              icon: const Icon(Icons.wifi),
+              label: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('Play on this Wi-Fi', style: TextStyle(fontSize: 18)),
               ),
             ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _busy ? null : () => _go(host: true),
-              icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Host a room'),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                'Everyone on the same Wi-Fi taps this and lands in one lobby. No server or code needed.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60),
+              ),
             ),
-            const SizedBox(height: 24),
-            Row(
+            const SizedBox(height: 12),
+            for (final g in _games)
+              Card(
+                child: ListTile(
+                  leading: Icon(g.open ? Icons.sports_esports : Icons.timer_outlined, color: neonCyan),
+                  title: Text("${g.hostName}'s game"),
+                  subtitle: Text(
+                    '${g.players} ${g.players == 1 ? 'player' : 'players'} · '
+                    '${g.open ? 'in the lobby' : 'round being played, join after it'}',
+                  ),
+                  trailing: g.open
+                      ? FilledButton.tonal(onPressed: _busy ? null : () => _wifi(join: g), child: const Text('Join'))
+                      : null,
+                ),
+              ),
+            SwitchListTile(
+              value: _autoJoin,
+              onChanged: (v) async {
+                setState(() => _autoJoin = v);
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('autoJoinWifi', v);
+              },
+              title: const Text('Join Wi-Fi games by myself'),
+              subtitle: const Text('When the app opens and someone on this Wi-Fi is hosting, go straight to their lobby.'),
+              contentPadding: EdgeInsets.zero,
+            ),
+            ExpansionTile(
+              title: const Text('Play through a server instead'),
+              subtitle: const Text('For phones on different networks, or with your own LensTag server'),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _code,
-                    maxLength: 4,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(labelText: 'Room code', border: OutlineInputBorder()),
+                TextField(
+                  controller: _server,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Server address',
+                    helperText: 'Shown when the server starts, e.g. ws://192.168.1.10:8080',
+                    border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 22),
-                  child: FilledButton.tonal(
-                    onPressed: _busy ? null : () => _go(host: false),
-                    child: const Text('Join'),
-                  ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _busy ? null : () => _go(host: true),
+                  icon: const Icon(Icons.add_circle_outline),
+                  label: const Text('Host a room'),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _code,
+                        maxLength: 4,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(labelText: 'Room code', border: OutlineInputBorder()),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 22),
+                      child: FilledButton.tonal(
+                        onPressed: _busy ? null : () => _go(host: false),
+                        child: const Text('Join'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

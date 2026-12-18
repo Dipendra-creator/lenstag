@@ -50,6 +50,10 @@ class GameClient extends ChangeNotifier {
   String? code;
   RoomState? room;
   bool connected = false;
+
+  /// True once the connection dropped and every try to get back in failed,
+  /// for example when the phone hosting a Wi-Fi game left.
+  bool lost = false;
   bool _leaving = false;
   int _retries = 0;
 
@@ -221,10 +225,15 @@ class GameClient extends ChangeNotifier {
         _send({'t': 'resume', 'code': code, 'playerId': playerId, 'token': _token});
       } catch (_) {}
     }
+    if (!connected && !_leaving) {
+      lost = true;
+      notifyListeners();
+    }
   }
 
   @override
   void dispose() {
+    _leaving = true;
     _sub?.cancel();
     _channel?.sink.close();
     _events.close();

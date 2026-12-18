@@ -34,6 +34,14 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // Code shrinking is off on purpose. With it on, R8 removed the constructor
+            // WorkManager's database (androidx.work.impl.WorkDatabase_Impl) is created with by
+            // reflection, so the app crashed the moment it opened (v0.2.0). The libraries here
+            // (ML Kit, CameraX, WorkManager, jni) lean on reflection, so a few extra MB of code
+            // is the safer trade.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles("proguard-rules.pro")
         }
     }
 }

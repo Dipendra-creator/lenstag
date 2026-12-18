@@ -99,12 +99,30 @@ void main() {
       expect(me.headshots, 1);
     });
 
-    test('every gun has art and a muzzle inside its picture', () {
+    test('every gun is drawn from behind with its barrel aimed at the ring', () {
+      const centre = FpPose.centre;
       for (final look in gunLooks.values) {
-        expect(look.muzzle.dx, inInclusiveRange(0.9, 1.0));
-        expect(look.muzzle.dy, inInclusiveRange(0.0, 1.0));
         expect(look.asset, startsWith('assets/guns/'));
+        final hip = look.hip;
+        // At the hip the muzzle sits just below and right of the ring, near
+        // enough that the barrel visibly points at it.
+        expect(hip.muzzle.dx, inExclusiveRange(centre.dx, centre.dx + 260));
+        expect(hip.muzzle.dy, inExclusiveRange(centre.dy, centre.dy + 200));
+        expect(hip.rect.contains(hip.muzzle), isTrue);
+        // The rest of the gun runs off toward the bottom-right corner.
+        expect(hip.rect.right, greaterThan(centre.dx + 250));
+        expect(hip.rect.bottom, closeTo(FpPose.frame.height, 1));
+        expect(look.zoom, greaterThanOrEqualTo(1));
+        final ads = look.ads;
+        if (look.sight == SightKind.scope) {
+          expect(ads, isNull); // the scope hides the gun
+        } else {
+          // Scoped in, the gun is centred under the ring.
+          expect(ads!.muzzle.dx, closeTo(centre.dx, 1));
+          expect(ads.rect.center.dx, closeTo(centre.dx, 2));
+        }
       }
+      expect(gunLooks['longbow']!.zoom, greaterThan(gunLooks['falcon']!.zoom));
     });
   });
 }

@@ -33,6 +33,28 @@ class TargetScanner extends ChangeNotifier {
   int _frames = 0;
   DateTime _fpsSince = DateTime.now();
 
+  double _minZoom = 1, _maxZoom = 1;
+
+  /// The zoom the camera is at now (1 = no zoom).
+  double zoom = 1;
+
+  /// Zooms the camera, for scoping in. The pose detector sees the zoomed
+  /// picture too, so the centre of the screen is still where you aim.
+  /// Asks for more than the camera can do are cut to its limit.
+  Future<void> setZoom(double wanted) async {
+    final c = controller;
+    if (c == null || _disposed) return;
+    final z = wanted.clamp(_minZoom, _maxZoom).toDouble();
+    if (z == zoom) return;
+    try {
+      await c.setZoomLevel(z);
+      zoom = z;
+      notifyListeners();
+    } catch (_) {
+      // Some cameras refuse zoom; the scope still works, just without it.
+    }
+  }
+
   Future<void> start() async {
     try {
       final cameras = await availableCameras();
@@ -53,6 +75,12 @@ class TargetScanner extends ChangeNotifier {
         return;
       }
       controller = c;
+      try {
+        _minZoom = await c.getMinZoomLevel();
+        _maxZoom = await c.getMaxZoomLevel();
+      } catch (_) {
+        _minZoom = _maxZoom = 1;
+      }
       if (detectPose) {
         _pose = PoseDetector(
           options: PoseDetectorOptions(

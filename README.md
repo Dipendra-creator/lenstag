@@ -37,7 +37,11 @@ and nobody needs a toy gun, a vest or any extra hardware. You play with the phon
 > lists what to check first.
 
 <p align="center">
-  <img src="docs/media/screens/hud-falcon.png" alt="The game screen held sideways: shield and score at the top, four gun slots on the left, the Falcon rifle firing with a muzzle flash at the bottom, the ring in the middle, and the ammo count, reload and FIRE buttons on the right" width="100%">
+  <img src="docs/media/screens/hud-falcon.png" alt="The game screen held sideways, seen from behind the Falcon rifle: its barrel points at the ring in the middle and fires with a muzzle flash; shield and score at the top, four gun slots on the left, ammo count, SCOPE, reload and FIRE buttons on the right" width="100%">
+</p>
+<p align="center">
+  <img src="docs/media/screens/hud-hornet.png" alt="Scoped in with the Hornet SMG: looking down the gun's red-dot sight at the middle of the screen" width="49%">
+  <img src="docs/media/screens/hud-longbow-scope.png" alt="Scoped in with the Longbow sniper: a round scope with crosshairs fills the screen" width="49%">
 </p>
 
 ## Download the APK
@@ -146,6 +150,11 @@ the right. Automatic guns keep firing while you hold **FIRE**.
   frozen.
 - **Headshots.** The pose model also finds the nose, eyes and ears. With the ring on someone's
   head the label says **HEAD**, the hit marker turns red and the damage goes up.
+- **Seen from behind.** You hold each gun in first person: the barrel points at the ring in the
+  middle, so the shot goes where the gun is aimed.
+- **Scope in and out.** Tap **SCOPE** to look down the sights and zoom the camera (Viper iron
+  sights 1.25×, Hornet red dot 1.5×, Falcon holo sight 2×, Longbow sniper scope 4×), and **OUT**
+  to go back. Reloading or changing guns takes you out of the scope.
 - **Feel.** Each gun kicks back with its own recoil, muzzle flash and sound, throws out a spent
   case, dips while reloading and drops out of view when you change guns. Hits give a marker, a
   damage number and a buzz; getting hit flashes the edges red.
@@ -261,8 +270,8 @@ Then `flutter run` with the iPhone connected.
    the square with it from about one step away.
 3. Switch sides if you need to. The host taps **Start round** and ticks the safety check.
 4. Hold the phone sideways. Put the ring on an opponent and press **FIRE** (hold it for the
-   Hornet and Falcon). Aim for the head for more damage. Change guns with the slots on the left
-   and reload with the button beside **FIRE**. At 0 shield a player is frozen for 10 seconds.
+   Hornet and Falcon). Aim for the head for more damage. Tap **SCOPE** to zoom in and **OUT** to
+   zoom back. Change guns with the slots on the left and reload with the button beside **FIRE**. At 0 shield a player is frozen for 10 seconds.
 5. When the clock runs out, the results show the score, the MVP and everyone's accuracy.
    The host can tap **Play again**.
 

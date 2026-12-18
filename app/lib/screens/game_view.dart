@@ -60,6 +60,9 @@ class _GameViewState extends State<GameView> {
   bool _wasReloading = false;
   bool _wasFrozen = false;
 
+  // Scoped in (aiming down the sights), and the gun it was for.
+  bool _aiming = false;
+
   // Feedback.
   DateTime _hitAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _hitWasHead = false;
@@ -98,11 +101,30 @@ class _GameViewState extends State<GameView> {
     if (me == null) return;
     if (_pendingWeapon == me.weapon) _pendingWeapon = null;
     final reloading = me.reloadMs > 0;
-    if (reloading && !_wasReloading) _sfx.play('reload');
+    if (reloading && !_wasReloading) {
+      _sfx.play('reload');
+      _setAiming(false);
+    }
     _wasReloading = reloading;
     if (_wasFrozen && !me.frozen) _show('Back in the game');
     _wasFrozen = me.frozen;
-    if (me.frozen) _releaseTrigger();
+    if (me.frozen) {
+      _releaseTrigger();
+      _setAiming(false);
+    }
+  }
+
+  // ---- Scope ----
+
+  void _setAiming(bool on) {
+    final gun = _gunInHand;
+    if (on && (gun == null || (client.me?.frozen ?? true))) return;
+    if (_aiming == on) return;
+    _aiming = on;
+    _scanner.setZoom(on ? gun!.look.zoom : 1);
+    if (on) _sfx.play('switch');
+    HapticFeedback.selectionClick();
+    if (mounted) setState(() {});
   }
 
   void _onEvent(GameEvent e) {
@@ -236,6 +258,7 @@ class _GameViewState extends State<GameView> {
     final me = client.me;
     if (me == null || me.frozen || (_pendingWeapon ?? me.weapon) == w.id) return;
     _releaseTrigger();
+    _setAiming(false);
     _pendingWeapon = w.id;
     _sfx.play('switch');
     HapticFeedback.selectionClick();
@@ -294,7 +317,14 @@ class _GameViewState extends State<GameView> {
             ),
           if (gun != null)
             IgnorePointer(
-              child: GunView(weapon: gun, controller: _gun, reloading: reloading, lowered: frozen),
+              child: GunView(
+                weapon: gun,
+                controller: _gun,
+                reloading: reloading,
+                lowered: frozen,
+                aiming: _aiming,
+                reticleColor: target != null ? (target.head ? headRed : teamColor(target.player.team)) : null,
+              ),
             ),
           IgnorePointer(
             child: Center(
@@ -305,6 +335,7 @@ class _GameViewState extends State<GameView> {
                         ? Colors.white
                         : Colors.white60,
                 locked: target != null,
+                scoped: _aiming,
                 hitAge: hitAge,
                 headHit: _hitWasHead,
                 damage: _hitDamage,
@@ -388,8 +419,11 @@ class _GameViewState extends State<GameView> {
                         onUp: _releaseTrigger,
                         onReload: () {
                           _releaseTrigger();
+                          _setAiming(false);
                           client.reload();
                         },
+                        aiming: _aiming,
+                        onScope: () => _setAiming(!_aiming),
                       ),
                     ),
                 ],
@@ -439,6 +473,7 @@ class _Crosshair extends StatelessWidget {
   const _Crosshair({
     required this.color,
     required this.locked,
+    required this.scoped,
     required this.hitAge,
     required this.headHit,
     required this.damage,
@@ -446,6 +481,9 @@ class _Crosshair extends StatelessWidget {
 
   final Color color;
   final bool locked;
+
+  /// Scoped in: the sight has its own reticle, so the ring steps aside.
+  final bool scoped;
   final int hitAge;
   final bool headHit;
   final int damage;
@@ -461,7 +499,11 @@ class _Crosshair extends StatelessWidget {
         alignment: Alignment.center,
         clipBehavior: Clip.none,
         children: [
-          CustomPaint(size: const Size(160, 160), painter: _RingPainter(color: color, tight: locked)),
+          AnimatedOpacity(
+            opacity: scoped ? 0 : 1,
+            duration: const Duration(milliseconds: 150),
+            child: CustomPaint(size: const Size(160, 160), painter: _RingPainter(color: color, tight: locked)),
+          ),
           if (showHit)
             CustomPaint(
               size: const Size(160, 160),
@@ -706,6 +748,8 @@ class _TriggerPad extends StatelessWidget {
     required this.onDown,
     required this.onUp,
     required this.onReload,
+    required this.aiming,
+    required this.onScope,
   });
 
   final WeaponSpec gun;
@@ -717,6 +761,8 @@ class _TriggerPad extends StatelessWidget {
   final VoidCallback onDown;
   final VoidCallback onUp;
   final VoidCallback onReload;
+  final bool aiming;
+  final VoidCallback onScope;
 
   @override
   Widget build(BuildContext context) {
@@ -760,11 +806,31 @@ class _TriggerPad extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            _RoundButton(
-              size: 54,
-              color: Colors.white,
-              onTap: busy || mag == gun.magSize || spare == 0 ? null : onReload,
-              child: const Icon(Icons.autorenew, size: 26),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _RoundButton(
+                  size: 62,
+                  color: aiming ? accent : Colors.white,
+                  filled: aiming,
+                  onTap: busy ? null : onScope,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(aiming ? Icons.zoom_out : Icons.center_focus_strong, size: 24),
+                      Text(aiming ? 'OUT' : 'SCOPE',
+                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _RoundButton(
+                  size: 50,
+                  color: Colors.white,
+                  onTap: busy || mag == gun.magSize || spare == 0 ? null : onReload,
+                  child: const Icon(Icons.autorenew, size: 24),
+                ),
+              ],
             ),
             const SizedBox(width: 12),
             Listener(
@@ -805,11 +871,12 @@ class _TriggerPad extends StatelessWidget {
 }
 
 class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.size, required this.color, required this.child, this.onTap});
+  const _RoundButton({required this.size, required this.color, required this.child, this.onTap, this.filled = false});
   final double size;
   final Color color;
   final Widget child;
   final VoidCallback? onTap;
+  final bool filled;
 
   @override
   Widget build(BuildContext context) => GestureDetector(
@@ -821,8 +888,8 @@ class _RoundButton extends StatelessWidget {
             height: size,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: const Color(0xAA0B0F1A),
-              border: Border.all(color: color.withValues(alpha: 0.5), width: 2),
+              color: filled ? color.withValues(alpha: 0.3) : const Color(0xAA0B0F1A),
+              border: Border.all(color: color.withValues(alpha: filled ? 1 : 0.5), width: 2),
             ),
             child: Center(child: child),
           ),

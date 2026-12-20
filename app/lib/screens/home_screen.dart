@@ -40,7 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       _name.text = p.getString('name') ?? '';
-      _server.text = p.getString('server') ?? 'ws://192.168.1.10:8080';
+      _server.text = savedServerOrDefault(p.getString('server'));
       _savedName = _name.text.trim().isNotEmpty;
       if (mounted) setState(() => _autoJoin = p.getBool('autoJoinWifi') ?? true);
       _maybeAutoJoin();
@@ -190,7 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
       client.dispose();
       return setState(() {
         _busy = false;
-        _error = "Can't reach the server. Check the address and that you're on the same Wi-Fi.";
+        _error = "Can't reach the server. Check your internet connection and the server address.";
       });
     }
     final problem = host ? await client.create(name) : await client.join(_code.text, name);
@@ -275,18 +275,23 @@ class _HomeScreenState extends State<HomeScreen> {
               contentPadding: EdgeInsets.zero,
             ),
             ExpansionTile(
-              title: const Text('Play through a server instead'),
-              subtitle: const Text('For phones on different networks, or with your own LensTag server'),
+              title: const Text('Play online'),
+              subtitle: const Text('For phones on different networks. Uses the LensTag server unless you change it.'),
               tilePadding: EdgeInsets.zero,
               childrenPadding: const EdgeInsets.only(bottom: 8),
               children: [
                 TextField(
                   controller: _server,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Server address',
-                    helperText: 'Shown when the server starts, e.g. ws://192.168.1.10:8080',
-                    border: OutlineInputBorder(),
+                    helperText: 'Default: $defaultServerUrl. Your own server prints its address when it starts.',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      tooltip: 'Use the LensTag server',
+                      icon: const Icon(Icons.restore),
+                      onPressed: () => setState(() => _server.text = defaultServerUrl),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),

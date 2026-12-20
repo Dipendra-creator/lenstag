@@ -25,7 +25,7 @@ on:
       tag:
         description: "Release tag to create, e.g. v0.3.0"
         required: true
-        default: "v0.3.0"
+        default: "v0.5.0"
       publish:
         description: "Publish a release (off: only build and launch-check)"
         type: boolean
@@ -155,4 +155,4 @@ jobs:
 
             **Install:** download `lenstag-${{ env.TAG }}.apk` on your Android phone, open it, and allow installs from this source when Android asks. If an older LensTag is installed and the update won't install, uninstall the old one first (each build is signed with a fresh test key).
 
-            **Play:** start the server on a computer on the same Wi-Fi (`cd server && npm install && npm start`), then enter the address it prints in the app. Hold the phone sideways.
+            **Play:** phones on the same Wi-Fi find each other by themselves. Phones on different networks can tap **Play online**, which uses the LensTag server at `wss://lenstag.revvlabs.tech`. Hold the phone sideways.

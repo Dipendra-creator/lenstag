@@ -7,6 +7,9 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../vision/color_math.dart';
 import 'models.dart';
 
+/// The public LensTag server. Phones on different networks meet here.
+const String defaultServerUrl = 'wss://lenstag.revvlabs.tech';
+
 /// Something that happened in the room, for sounds, buzzes and flashes.
 sealed class GameEvent {}
 
@@ -239,4 +242,12 @@ class GameClient extends ChangeNotifier {
     _events.close();
     super.dispose();
   }
+}
+
+/// The server address to show in the app: the saved one, unless nothing was
+/// saved yet or it is the old example address, in which case the LensTag server.
+String savedServerOrDefault(String? saved) {
+  final s = saved?.trim() ?? '';
+  if (s.isEmpty || s == 'ws://192.168.1.10:8080') return defaultServerUrl;
+  return s;
 }

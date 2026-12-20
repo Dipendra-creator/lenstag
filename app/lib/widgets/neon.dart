@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -25,9 +24,9 @@ class _NeonBackgroundState extends State<NeonBackground> with SingleTickerProvid
   late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(seconds: 18));
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.animate) _t.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _runIfAllowed(context, _t, widget.animate);
   }
 
   @override
@@ -143,23 +142,19 @@ class GlassPanel extends StatelessWidget {
         borderRadius: r,
         boxShadow: [if (glow != null) BoxShadow(color: glow!.withValues(alpha: 0.18), blurRadius: 40, spreadRadius: 2)],
       ),
-      child: ClipRRect(
-        borderRadius: r,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: r,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Colors.white.withValues(alpha: 0.085), Colors.white.withValues(alpha: 0.03)],
-              ),
-              border: Border.all(color: (glow ?? Colors.white).withValues(alpha: glow == null ? 0.10 : 0.35)),
-            ),
-            child: Padding(padding: padding, child: child),
+      // No backdrop blur: the backdrop is soft glows anyway, and blurring an
+      // animated background every frame costs slower phones a lot.
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: r,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [const Color(0xFF1A2348).withValues(alpha: 0.82), const Color(0xFF0E1430).withValues(alpha: 0.72)],
           ),
+          border: Border.all(color: (glow ?? Colors.white).withValues(alpha: glow == null ? 0.10 : 0.35)),
         ),
+        child: Padding(padding: padding, child: child),
       ),
     );
   }
@@ -301,9 +296,9 @@ class _LensTagMarkState extends State<LensTagMark> with SingleTickerProviderStat
   late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(seconds: 6));
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.animate) _t.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _runIfAllowed(context, _t, widget.animate);
   }
 
   @override
@@ -431,8 +426,13 @@ class PulseDot extends StatefulWidget {
 }
 
 class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))
-    ..repeat();
+  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _runIfAllowed(context, _t, true);
+  }
 
   @override
   void dispose() {
@@ -537,3 +537,15 @@ class PlayerAvatar extends StatelessWidget {
 
 /// Whether the screen is wide enough for two columns side by side.
 bool isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= 720;
+
+/// Loops [t] unless the phone asks for fewer animations (or [want] is off),
+/// in which case it rests at a still frame.
+void _runIfAllowed(BuildContext context, AnimationController t, bool want) {
+  final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  if (want && !still) {
+    if (!t.isAnimating) t.repeat();
+  } else {
+    t.stop();
+    t.value = 0.3;
+  }
+}

@@ -9,8 +9,10 @@ import '../game/weapons.dart';
 import '../main.dart';
 import '../net/game_client.dart';
 import '../net/models.dart';
+import '../net/radar.dart';
+import '../net/radar_ble.dart';
 import '../vision/aim.dart';
-import '../vision/color_math.dart';
+import '../vision/appearance.dart';
 import '../vision/target_scanner.dart';
 import '../widgets/camera_fill.dart';
 import '../widgets/color_swatch.dart';
@@ -44,6 +46,9 @@ class _FeedLine {
 
 class _GameViewState extends State<GameView> {
   late final TargetScanner _scanner = widget.scanner ?? TargetScanner();
+
+  /// "Enemy nearby", from Bluetooth. Off in previews and tests.
+  EnemyRadar? _radar;
   final _sfx = Sfx();
   final _gun = GunController();
   StreamSubscription<GameEvent>? _events;
@@ -78,6 +83,11 @@ class _GameViewState extends State<GameView> {
     super.initState();
     _scanner.addListener(_refresh);
     _scanner.start();
+    final room = client.room, myId = client.playerId;
+    if (widget.scanner == null && room != null && myId != null) {
+      _radar = EnemyRadar(roomCode: room.code, myId: myId)..addListener(_refresh);
+      _radar!.start();
+    }
     _sfx.load();
     _events = client.events.listen(_onEvent);
     client.addListener(_onState);
@@ -172,21 +182,25 @@ class _GameViewState extends State<GameView> {
   }
 
   /// Who is under the ring right now, if anyone: an opponent who isn't frozen,
-  /// wearing their calibrated colour, with a body (chest or head) under it.
+  /// with a real person (chest or head) steadily under the ring, recognised
+  /// by how they look (Wi-Fi games) and the colour of their chest.
   ({PlayerState player, double confidence, bool head})? _currentTarget() {
     final room = client.room;
     final me = client.me;
     final r = _scanner.reading;
-    if (room == null || me == null || r.part == AimPart.none || !r.isFresh() || r.targetColor == null) {
-      return null;
-    }
-    final everyone = [
-      for (final p in room.players)
-        if (p.id != me.id && p.color != null) ColorCandidate(p.id, p.color!),
-    ];
-    // Match against everyone, so a teammate's colour is recognised (and not
-    // mistaken for the nearest opponent's).
-    final match = matchColor(r.targetColor!, everyone);
+    if (room == null || me == null || r.part == AimPart.none || !r.steady || !r.isFresh()) return null;
+    if (r.targetColor == null && r.seen == null) return null;
+    // Match against everyone, so a teammate is recognised (and not mistaken
+    // for the nearest opponent).
+    final match = identify(
+      chestColor: r.targetColor,
+      seen: r.seen,
+      candidates: [
+        for (final p in room.players)
+          if (p.id != me.id && (p.color != null || p.looks != null))
+            IdentityCandidate(p.id, color: p.color, appearance: p.looks),
+      ],
+    );
     if (match == null) return null;
     final target = room.player(match.id);
     if (target == null || target.team == me.team || target.frozen) return null;
@@ -275,6 +289,8 @@ class _GameViewState extends State<GameView> {
     client.removeListener(_onState);
     _scanner.removeListener(_refresh);
     _scanner.dispose();
+    _radar?.removeListener(_refresh);
+    _radar?.dispose();
     _sfx.dispose();
     _gun.dispose();
     super.dispose();
@@ -309,7 +325,10 @@ class _GameViewState extends State<GameView> {
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
                     radius: 1.1,
-                    colors: [Colors.transparent, teamRed.withValues(alpha: 0.55 * (1 - hurtAge / 600))],
+                    colors: [
+                      Colors.transparent,
+                      teamRed.withValues(alpha: 0.55 * (1 - hurtAge / 600)),
+                    ],
                     stops: const [0.55, 1],
                   ),
                 ),
@@ -332,8 +351,8 @@ class _GameViewState extends State<GameView> {
                 color: target != null
                     ? (target.head ? headRed : teamColor(target.player.team))
                     : _scanner.reading.bodyOnReticle
-                        ? Colors.white
-                        : Colors.white60,
+                    ? Colors.white
+                    : Colors.white60,
                 locked: target != null,
                 scoped: _aiming,
                 hitAge: hitAge,
@@ -355,7 +374,10 @@ class _GameViewState extends State<GameView> {
                       Text(target.player.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                       if (target.head) ...[
                         const SizedBox(width: 8),
-                        const Text('HEAD', style: TextStyle(color: headRed, fontWeight: FontWeight.w900, fontSize: 12)),
+                        const Text(
+                          'HEAD',
+                          style: TextStyle(color: headRed, fontWeight: FontWeight.w900, fontSize: 12),
+                        ),
                       ],
                     ],
                   ),
@@ -367,8 +389,27 @@ class _GameViewState extends State<GameView> {
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Stack(
                 children: [
-                  // Top left: your shield.
-                  if (me != null) Align(alignment: Alignment.topLeft, child: _ShieldBar(me: me, max: room.shieldMax)),
+                  // Top left: your shield, and the enemy-nearby hint under it.
+                  if (me != null)
+                    Align(
+                      alignment: Alignment.topLeft,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _ShieldBar(me: me, max: room.shieldMax),
+                          if (_radar?.available ?? false) ...[
+                            const SizedBox(height: 6),
+                            RadarChip(
+                              heat: _radar!.heatFor([
+                                for (final p in room.players)
+                                  if (p.team != me.team && !p.frozen) p.id,
+                              ]),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   // Top middle: score and clock.
                   Align(
                     alignment: Alignment.topCenter,
@@ -376,23 +417,33 @@ class _GameViewState extends State<GameView> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text('${room.scoreRed}',
-                              style: const TextStyle(color: teamRed, fontWeight: FontWeight.w900, fontSize: 18)),
+                          Text(
+                            '${room.scoreRed}',
+                            style: const TextStyle(color: teamRed, fontWeight: FontWeight.w900, fontSize: 18),
+                          ),
                           const SizedBox(width: 12),
                           Text(
                             '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
                             style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 16, fontFeatures: [FontFeature.tabularFigures()]),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                           const SizedBox(width: 12),
-                          Text('${room.scoreBlue}',
-                              style: const TextStyle(color: teamBlue, fontWeight: FontWeight.w900, fontSize: 18)),
+                          Text(
+                            '${room.scoreBlue}',
+                            style: const TextStyle(color: teamBlue, fontWeight: FontWeight.w900, fontSize: 18),
+                          ),
                         ],
                       ),
                     ),
                   ),
                   // Top right: who froze whom.
-                  Align(alignment: Alignment.topRight, child: _KillFeed(lines: _feed)),
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: _KillFeed(lines: _feed),
+                  ),
                   // Left: gun slots.
                   if (me != null)
                     Align(
@@ -440,7 +491,10 @@ class _GameViewState extends State<GameView> {
                 ),
               ),
             ),
-          if (_scanner.error != null) Center(child: Text(_scanner.error!, style: const TextStyle(color: neonPink))),
+          if (_scanner.error != null)
+            Center(
+              child: Text(_scanner.error!, style: const TextStyle(color: neonPink)),
+            ),
           if (frozen)
             IgnorePointer(
               child: ColoredBox(
@@ -502,7 +556,10 @@ class _Crosshair extends StatelessWidget {
           AnimatedOpacity(
             opacity: scoped ? 0 : 1,
             duration: const Duration(milliseconds: 150),
-            child: CustomPaint(size: const Size(160, 160), painter: _RingPainter(color: color, tight: locked)),
+            child: CustomPaint(
+              size: const Size(160, 160),
+              painter: _RingPainter(color: color, tight: locked),
+            ),
           ),
           if (showHit)
             CustomPaint(
@@ -591,14 +648,14 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xAA0B0F1A),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white12),
-        ),
-        child: child,
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    decoration: BoxDecoration(
+      color: const Color(0xAA0B0F1A),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Colors.white12),
+    ),
+    child: child,
+  );
 }
 
 class _ShieldBar extends StatelessWidget {
@@ -612,8 +669,8 @@ class _ShieldBar extends StatelessWidget {
     final color = share > 0.5
         ? teamColor(me.team)
         : share > 0.25
-            ? const Color(0xFFFFB340)
-            : teamRed;
+        ? const Color(0xFFFFB340)
+        : teamRed;
     return _Pill(
       child: SizedBox(
         width: 170,
@@ -624,10 +681,16 @@ class _ShieldBar extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(me.name,
-                      overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  child: Text(
+                    me.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
                 ),
-                Text('${me.shield}', style: TextStyle(color: color, fontWeight: FontWeight.w900)),
+                Text(
+                  '${me.shield}',
+                  style: TextStyle(color: color, fontWeight: FontWeight.w900),
+                ),
               ],
             ),
             const SizedBox(height: 4),
@@ -659,15 +722,21 @@ class _KillFeed extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(l.shooter?.name ?? '?',
-                      style: TextStyle(
-                          color: teamColor(l.shooter?.team ?? ''), fontWeight: FontWeight.w700, fontSize: 12)),
+                  Text(
+                    l.shooter?.name ?? '?',
+                    style: TextStyle(
+                      color: teamColor(l.shooter?.team ?? ''),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
                   Text('  ${l.weapon}  ', style: const TextStyle(color: Colors.white60, fontSize: 11)),
                   if (l.headshot) const Icon(Icons.gps_fixed, size: 13, color: headRed),
                   if (l.headshot) const SizedBox(width: 4),
-                  Text(l.target?.name ?? '?',
-                      style:
-                          TextStyle(color: teamColor(l.target?.team ?? ''), fontWeight: FontWeight.w700, fontSize: 12)),
+                  Text(
+                    l.target?.name ?? '?',
+                    style: TextStyle(color: teamColor(l.target?.team ?? ''), fontWeight: FontWeight.w700, fontSize: 12),
+                  ),
                 ],
               ),
             ),
@@ -703,7 +772,9 @@ class _GunSlots extends StatelessWidget {
                   color: selected == w.id ? w.look.accent.withValues(alpha: 0.22) : const Color(0xAA0B0F1A),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                      color: selected == w.id ? w.look.accent : Colors.white12, width: selected == w.id ? 2 : 1),
+                    color: selected == w.id ? w.look.accent : Colors.white12,
+                    width: selected == w.id ? 2 : 1,
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -715,14 +786,19 @@ class _GunSlots extends StatelessWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(w.name.split(' ').first.toUpperCase(),
-                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                          child: Text(
+                            w.name.split(' ').first.toUpperCase(),
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1),
+                          ),
                         ),
-                        Text('${me.mags[w.id] ?? 0}',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: (me.mags[w.id] ?? 0) == 0 ? teamRed : Colors.white70)),
+                        Text(
+                          '${me.mags[w.id] ?? 0}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: (me.mags[w.id] ?? 0) == 0 ? teamRed : Colors.white70,
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -776,8 +852,10 @@ class _TriggerPad extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text('${gun.name}  ·  ${gun.caliber}${gun.auto ? '  ·  AUTO' : ''}',
-                  style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              Text(
+                '${gun.name}  ·  ${gun.caliber}${gun.auto ? '  ·  AUTO' : ''}',
+                style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1),
+              ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -792,8 +870,10 @@ class _TriggerPad extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                  Text(' / $spare',
-                      style: const TextStyle(fontSize: 15, color: Colors.white60, fontWeight: FontWeight.w700)),
+                  Text(
+                    ' / $spare',
+                    style: const TextStyle(fontSize: 15, color: Colors.white60, fontWeight: FontWeight.w700),
+                  ),
                 ],
               ),
               if (reloading)
@@ -818,8 +898,10 @@ class _TriggerPad extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(aiming ? Icons.zoom_out : Icons.center_focus_strong, size: 24),
-                      Text(aiming ? 'OUT' : 'SCOPE',
-                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                      Text(
+                        aiming ? 'OUT' : 'SCOPE',
+                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1),
+                      ),
                     ],
                   ),
                 ),
@@ -842,10 +924,12 @@ class _TriggerPad extends StatelessWidget {
                 height: 104,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: RadialGradient(colors: [
-                    (busy ? Colors.white24 : accent).withValues(alpha: 0.55),
-                    (busy ? Colors.white10 : accent).withValues(alpha: 0.18),
-                  ]),
+                  gradient: RadialGradient(
+                    colors: [
+                      (busy ? Colors.white24 : accent).withValues(alpha: 0.55),
+                      (busy ? Colors.white10 : accent).withValues(alpha: 0.18),
+                    ],
+                  ),
                   border: Border.all(color: busy ? Colors.white24 : accent, width: 3),
                   boxShadow: busy ? null : [BoxShadow(color: accent.withValues(alpha: 0.4), blurRadius: 18)],
                 ),
@@ -854,10 +938,10 @@ class _TriggerPad extends StatelessWidget {
                     frozen
                         ? 'FROZEN'
                         : switching
-                            ? '...'
-                            : reloading
-                                ? 'WAIT'
-                                : 'FIRE',
+                        ? '...'
+                        : reloading
+                        ? 'WAIT'
+                        : 'FIRE',
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 2),
                   ),
                 ),
@@ -880,19 +964,68 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Opacity(
-          opacity: onTap == null ? 0.4 : 1,
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: filled ? color.withValues(alpha: 0.3) : const Color(0xAA0B0F1A),
-              border: Border.all(color: color.withValues(alpha: filled ? 1 : 0.5), width: 2),
-            ),
-            child: Center(child: child),
-          ),
+    onTap: onTap,
+    child: Opacity(
+      opacity: onTap == null ? 0.4 : 1,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: filled ? color.withValues(alpha: 0.3) : const Color(0xAA0B0F1A),
+          border: Border.all(color: color.withValues(alpha: filled ? 1 : 0.5), width: 2),
         ),
-      );
+        child: Center(child: child),
+      ),
+    ),
+  );
+}
+
+/// "Enemy nearby" as hot or cold. It is only a rough guess from Bluetooth
+/// signal strength, so it never shows a distance or a direction.
+class RadarChip extends StatelessWidget {
+  const RadarChip({super.key, required this.heat});
+  final Heat heat;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color, bars) = switch (heat) {
+      Heat.close => ('Enemy very close', const Color(0xFFFF4D4D), 3),
+      Heat.near => ('Enemy nearby', const Color(0xFFFFA53D), 2),
+      Heat.far => ('Enemy in range', const Color(0xFFFFE14D), 1),
+      Heat.none => ('No enemy close', Colors.white54, 0),
+    };
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.7)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              Container(
+                width: 4,
+                height: 6.0 + i * 4,
+                margin: const EdgeInsets.only(right: 2),
+                decoration: BoxDecoration(
+                  color: i < bars ? color : Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+            const SizedBox(width: 4),
+            const Text('(approx.)', style: TextStyle(color: Colors.white54, fontSize: 10)),
+          ],
+        ),
+      ),
+    );
+  }
 }

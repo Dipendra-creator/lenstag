@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../vision/appearance.dart';
 import '../vision/color_math.dart';
 import 'models.dart';
 
@@ -48,6 +49,10 @@ class GameClient extends ChangeNotifier {
   StreamSubscription<dynamic>? _sub;
   String serverUrl = '';
 
+  /// True for a game hosted by a phone on this Wi-Fi. Only then is a
+  /// player's appearance shared, and only with the other game phones.
+  bool local = false;
+
   String? playerId;
   String? _token;
   String? code;
@@ -75,11 +80,7 @@ class GameClient extends ChangeNotifier {
     await ch.ready.timeout(const Duration(seconds: 5));
     _channel = ch;
     connected = true;
-    _sub = ch.stream.listen(
-      _onMessage,
-      onDone: _onDrop,
-      onError: (_) => _onDrop(),
-    );
+    _sub = ch.stream.listen(_onMessage, onDone: _onDrop, onError: (_) => _onDrop());
     notifyListeners();
   }
 
@@ -97,7 +98,11 @@ class GameClient extends ChangeNotifier {
   }
 
   Future<String?> setTeam(String team) => _simple({'t': 'team', 'team': team});
-  Future<String?> setColor(Hsv c) => _simple({'t': 'color', ...c.toJson()});
+
+  /// Saves this player's scan: their shirt colour and, in Wi-Fi games, how
+  /// they look. The online server only ever gets the colour.
+  Future<String?> setColor(Hsv c, {Appearance? looks}) =>
+      _simple({'t': 'color', ...c.toJson(), if (local && looks != null && !looks.isEmpty) 'looks': looks.toJson()});
   Future<String?> start() => _simple({'t': 'start'}, ok: 'started');
   void reload() => _send({'t': 'reload'});
   void switchWeapon(String id) => _send({'t': 'weapon', 'weapon': id});
@@ -120,12 +125,12 @@ class GameClient extends ChangeNotifier {
   }
 
   void claimHit(int pulseId, String targetId, double confidence, {bool head = false}) => _send({
-        't': 'hit',
-        'pulseId': pulseId,
-        'targetId': targetId,
-        'confidence': double.parse(confidence.toStringAsFixed(3)),
-        'part': head ? 'head' : 'body',
-      });
+    't': 'hit',
+    'pulseId': pulseId,
+    'targetId': targetId,
+    'confidence': double.parse(confidence.toStringAsFixed(3)),
+    'part': head ? 'head' : 'body',
+  });
 
   Future<void> leave() async {
     _leaving = true;
@@ -143,10 +148,7 @@ class GameClient extends ChangeNotifier {
   }
 
   Future<String?> _simple(Map<String, dynamic> msg, {String ok = 'state'}) async {
-    final reply = await _ask(
-      msg,
-      (m) => m['t'] == ok || (m['t'] == 'denied' && m['action'] == msg['t']),
-    );
+    final reply = await _ask(msg, (m) => m['t'] == ok || (m['t'] == 'denied' && m['action'] == msg['t']));
     if (reply == null) return 'No answer from the server.';
     if (reply['t'] == 'denied') return reasonText(reply['reason'] as String);
     return null;
@@ -191,15 +193,17 @@ class GameClient extends ChangeNotifier {
         room = RoomState.fromJson(m['room'] as Map<String, dynamic>);
         notifyListeners();
       case 'tagged':
-        _events.add(TaggedEvent(
-          shooterId: m['shooterId'] as String,
-          targetId: m['targetId'] as String,
-          weapon: m['weapon'] as String? ?? '',
-          headshot: m['part'] == 'head',
-          damage: (m['damage'] as num? ?? 0).toInt(),
-          frozen: m['frozen'] as bool,
-          targetShield: (m['targetShield'] as num).toInt(),
-        ));
+        _events.add(
+          TaggedEvent(
+            shooterId: m['shooterId'] as String,
+            targetId: m['targetId'] as String,
+            weapon: m['weapon'] as String? ?? '',
+            headshot: m['part'] == 'head',
+            damage: (m['damage'] as num? ?? 0).toInt(),
+            frozen: m['frozen'] as bool,
+            targetShield: (m['targetShield'] as num).toInt(),
+          ),
+        );
       case 'started':
         _events.add(StartedEvent());
       case 'ended':

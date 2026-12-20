@@ -7,6 +7,7 @@ import '../local/lan.dart';
 import '../local/wifi_play.dart';
 import '../main.dart';
 import '../net/game_client.dart';
+import '../widgets/neon.dart';
 import 'room_screen.dart';
 
 /// Name, then play on this Wi-Fi (no server needed), or through a server.
@@ -149,7 +150,9 @@ class _HomeScreenState extends State<HomeScreen> {
   /// to when two phones both started hosting at once.
   Future<LanGame?> _enterRoom(GameClient client, {WifiNote? note, WifiSeat? seat}) async {
     final nav = Navigator.of(context);
-    final route = MaterialPageRoute<LanGame>(builder: (_) => RoomScreen(client: client, wifi: note));
+    final route = MaterialPageRoute<LanGame>(
+      builder: (_) => RoomScreen(client: client, wifi: note),
+    );
     _inRoom = true;
     final node = _node;
     node?.quiet = seat != null && !seat.hosting;
@@ -207,157 +210,413 @@ class _HomeScreenState extends State<HomeScreen> {
     client.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 24), vertical: 24),
+  /// "Play online": server address, host a room, or join one by code.
+  Future<void> _openOnline() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: GlassPanel(
+                glow: neonViolet,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.public, color: neonViolet),
+                          SizedBox(width: 10),
+                          Text('Play online', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'For friends on different networks. Online games tell players apart by shirt colour only, '
+                        'so wear something bright.',
+                        style: TextStyle(color: Colors.white60, fontSize: 13),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _code,
+                              maxLength: 4,
+                              textCapitalization: TextCapitalization.characters,
+                              style: const TextStyle(letterSpacing: 6, fontWeight: FontWeight.w800, fontSize: 18),
+                              decoration: const InputDecoration(labelText: 'Room code', counterText: ''),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          SizedBox(
+                            width: 120,
+                            child: NeonButton(
+                              label: 'Join',
+                              height: 50,
+                              colors: const [neonViolet, neonPink],
+                              onPressed: _busy
+                                  ? null
+                                  : () {
+                                      Navigator.pop(sheet);
+                                      _go(host: false);
+                                    },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      GhostButton(
+                        label: 'Host a new room',
+                        icon: Icons.add_circle_outline,
+                        onPressed: _busy
+                            ? null
+                            : () {
+                                Navigator.pop(sheet);
+                                _go(host: true);
+                              },
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _server,
+                        keyboardType: TextInputType.url,
+                        style: const TextStyle(fontSize: 13),
+                        decoration: InputDecoration(
+                          labelText: 'Server',
+                          helperText: 'Your own server prints its address when it starts.',
+                          suffixIcon: IconButton(
+                            tooltip: 'Use the LensTag server',
+                            icon: const Icon(Icons.restore, size: 20),
+                            onPressed: () => _server.text = defaultServerUrl,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSafety() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Row(
           children: [
-            const SizedBox(height: 24),
-            const Text(
-              'LensTag',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800, color: neonCyan, letterSpacing: 2),
-            ),
-            const Text(
-              'Real-world team tag through your camera',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 32),
-            TextField(
+            Icon(Icons.health_and_safety_outlined, color: neonCyan),
+            SizedBox(width: 10),
+            Text('Play safe'),
+          ],
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _SafeLine(Icons.landscape_outlined, 'Open ground only: no roads, water, stairs or traffic.'),
+            _SafeLine(Icons.directions_walk, 'Walk, never run, while looking at your screen.'),
+            _SafeLine(Icons.groups_outlined, 'Only aim at people who are playing.'),
+            _SafeLine(Icons.smartphone, 'Phones only. No toy guns or weapon-shaped props.'),
+            _SafeLine(Icons.lock_outline, 'Your camera picture stays on your phone and is never uploaded.'),
+          ],
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Got it'))],
+      ),
+    );
+  }
+
+  Widget _brand(bool wide) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      children: [
+        LensTagMark(size: wide ? 92 : 72),
+        const SizedBox(height: 18),
+        Wordmark(size: wide ? 46 : 38),
+        const SizedBox(height: 10),
+        Text(
+          'Team tag in the real world.\nYour phone is the blaster.',
+          textAlign: wide ? TextAlign.start : TextAlign.center,
+          style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.4),
+        ),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+          children: const [
+            _Feature(Icons.wifi_tethering, 'Wi-Fi lobby, no code'),
+            _Feature(Icons.person_search_outlined, 'Knows who you hit'),
+            _Feature(Icons.radar, 'Enemy radar'),
+          ],
+        ),
+        const SizedBox(height: 14),
+        TextButton.icon(
+          onPressed: _openSafety,
+          icon: const Icon(Icons.health_and_safety_outlined, size: 18),
+          label: const Text('Play safe'),
+          style: TextButton.styleFrom(foregroundColor: Colors.white60, padding: EdgeInsets.zero),
+        ),
+      ],
+    );
+  }
+
+  Widget _playPanel() {
+    final open = [for (final g in _games) g];
+    return GlassPanel(
+      glow: neonCyan,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionLabel('Your name'),
+          const SizedBox(height: 8),
+          ListenableBuilder(
+            listenable: _name,
+            builder: (context, _) => TextField(
               controller: _name,
               maxLength: 20,
-              decoration: const InputDecoration(labelText: 'Your name', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              onPressed: _busy ? null : () => _wifi(),
-              icon: const Icon(Icons.wifi),
-              label: const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('Play on this Wi-Fi', style: TextStyle(fontSize: 18)),
+              textCapitalization: TextCapitalization.words,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              decoration: InputDecoration(
+                hintText: 'What should others call you?',
+                counterText: '',
+                prefixIcon: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: PlayerAvatar(name: _name.text, size: 32, ring: neonCyan),
+                ),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'Everyone on the same Wi-Fi taps this and lands in one lobby. No server or code needed.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white60),
-              ),
-            ),
+          ),
+          const SizedBox(height: 16),
+          NeonButton(label: 'Play on this Wi-Fi', icon: Icons.wifi, busy: _busy, onPressed: () => _wifi()),
+          const SizedBox(height: 8),
+          const Text(
+            'Everyone on the same Wi-Fi taps this and lands in one lobby.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white54, fontSize: 12.5),
+          ),
+          if (_error != null) ...[
             const SizedBox(height: 12),
-            for (final g in _games)
-              Card(
-                child: ListTile(
-                  leading: Icon(g.open ? Icons.sports_esports : Icons.timer_outlined, color: neonCyan),
-                  title: Text("${g.hostName}'s game"),
-                  subtitle: Text(
-                    '${g.players} ${g.players == 1 ? 'player' : 'players'} · '
-                    '${g.open ? 'in the lobby' : 'round being played, join after it'}',
-                  ),
-                  trailing: g.open
-                      ? FilledButton.tonal(onPressed: _busy ? null : () => _wifi(join: g), child: const Text('Join'))
-                      : null,
-                ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: neonPink.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: neonPink.withValues(alpha: 0.4)),
               ),
-            SwitchListTile(
-              value: _autoJoin,
-              onChanged: (v) async {
-                setState(() => _autoJoin = v);
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setBool('autoJoinWifi', v);
-              },
-              title: const Text('Join Wi-Fi games by myself'),
-              subtitle: const Text('When the app opens and someone on this Wi-Fi is hosting, go straight to their lobby.'),
-              contentPadding: EdgeInsets.zero,
-            ),
-            ExpansionTile(
-              title: const Text('Play online'),
-              subtitle: const Text('For phones on different networks. Uses the LensTag server unless you change it.'),
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: 8),
-              children: [
-                TextField(
-                  controller: _server,
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    labelText: 'Server address',
-                    helperText: 'Default: $defaultServerUrl. Your own server prints its address when it starts.',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      tooltip: 'Use the LensTag server',
-                      icon: const Icon(Icons.restore),
-                      onPressed: () => setState(() => _server.text = defaultServerUrl),
-                    ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.error_outline, color: neonPink, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(_error!, style: const TextStyle(color: Colors.white, fontSize: 13)),
                   ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: _busy ? null : () => _go(host: true),
-                  icon: const Icon(Icons.add_circle_outline),
-                  label: const Text('Host a room'),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _code,
-                        maxLength: 4,
-                        textCapitalization: TextCapitalization.characters,
-                        decoration: const InputDecoration(labelText: 'Room code', border: OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 22),
-                      child: FilledButton.tonal(
-                        onPressed: _busy ? null : () => _go(host: false),
-                        child: const Text('Join'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            if (_busy) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(_error!, style: const TextStyle(color: neonPink)),
+                ],
               ),
-            const SizedBox(height: 24),
-            const _SafetyCard(),
+            ),
           ],
+          const SizedBox(height: 18),
+          SectionLabel(
+            'Games on this Wi-Fi',
+            trailing: open.isEmpty
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PulseDot(size: 6),
+                      Text('Looking', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                    ],
+                  )
+                : Tag('${open.length} found'),
+          ),
+          const SizedBox(height: 8),
+          if (open.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'None yet. Tap Play to host one, and friends here will see it.',
+                style: TextStyle(color: Colors.white38, fontSize: 13),
+              ),
+            ),
+          for (final g in open)
+            _GameTile(
+              game: g,
+              busy: _busy,
+              onJoin: () => _wifi(join: g),
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('Join Wi-Fi games by myself', style: TextStyle(fontSize: 13.5, color: Colors.white70)),
+              ),
+              Switch(
+                value: _autoJoin,
+                onChanged: (v) async {
+                  setState(() => _autoJoin = v);
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('autoJoinWifi', v);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          GhostButton(label: 'Play online', icon: Icons.public, onPressed: _busy ? null : _openOnline),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = isWide(context);
+    return Scaffold(
+      body: NeonBackground(
+        child: SafeArea(
+          child: wide
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 36),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Center(child: SingleChildScrollView(child: _brand(true))),
+                      ),
+                      const SizedBox(width: 32),
+                      Expanded(
+                        flex: 6,
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 480),
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: _playPanel(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView(
+                  padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 24),
+                  children: [_brand(false), const SizedBox(height: 24), _playPanel()],
+                ),
         ),
       ),
     );
   }
 }
 
-class _SafetyCard extends StatelessWidget {
-  const _SafetyCard();
+class _Feature extends StatelessWidget {
+  const _Feature(this.icon, this.text);
+  final IconData icon;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    return const Card(
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Play safe', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            SizedBox(height: 8),
-            Text('• Open ground only: no roads, water, stairs or traffic.'),
-            Text('• Walk, never run, while looking at your screen.'),
-            Text('• Only aim at people who are playing.'),
-            Text('• Phones only. No toy guns or weapon-shaped props.'),
-            Text('• Your camera picture stays on your phone and is never uploaded.'),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: neonCyan),
+          const SizedBox(width: 6),
+          Text(
+            text,
+            style: const TextStyle(fontSize: 12.5, color: Colors.white70, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GameTile extends StatelessWidget {
+  const _GameTile({required this.game, required this.busy, required this.onJoin});
+  final LanGame game;
+  final bool busy;
+  final VoidCallback onJoin;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = game;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: (g.open ? neonCyan : Colors.white).withValues(alpha: g.open ? 0.35 : 0.1)),
+      ),
+      child: Row(
+        children: [
+          PlayerAvatar(name: g.hostName, size: 36, ring: g.open ? neonCyan : null),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text("${g.hostName}'s game", style: const TextStyle(fontWeight: FontWeight.w800)),
+                Text(
+                  '${g.players} ${g.players == 1 ? 'player' : 'players'} · '
+                  '${g.open ? 'in the lobby' : 'round being played, join after it'}',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          if (g.open)
+            FilledButton(
+              onPressed: busy ? null : onJoin,
+              style: FilledButton.styleFrom(
+                backgroundColor: neonCyan,
+                foregroundColor: inkDeep,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('Join', style: TextStyle(fontWeight: FontWeight.w800)),
+            )
+          else
+            const Icon(Icons.timer_outlined, color: Colors.white38),
+        ],
+      ),
+    );
+  }
+}
+
+class _SafeLine extends StatelessWidget {
+  const _SafeLine(this.icon, this.text);
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: Colors.white60),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
+        ],
       ),
     );
   }

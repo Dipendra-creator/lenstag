@@ -1,10 +1,13 @@
 // The LensTag referee, in Dart, so one phone can run the game for everyone on
 // the same Wi-Fi. It is a line-by-line port of server/src/game.ts and
 // server/src/weapons.ts: same rules, same numbers, same messages. If you change
-// one, change the other.
+// one, change the other. (Wi-Fi games add one thing the server never sees:
+// each player's appearance, so it stays on the game phones.)
 
 import 'dart:convert';
 import 'dart:math';
+
+import '../vision/appearance.dart' show Appearance;
 
 class RefWeapon {
   const RefWeapon({
@@ -32,32 +35,68 @@ class RefWeapon {
   final int reloadMs;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'kind': kind,
-        'caliber': caliber,
-        'damage': damage,
-        'headMultiplier': headMultiplier,
-        'magSize': magSize,
-        'fireGapMs': fireGapMs,
-        'auto': auto,
-        'reloadMs': reloadMs,
-      };
+    'id': id,
+    'name': name,
+    'kind': kind,
+    'caliber': caliber,
+    'damage': damage,
+    'headMultiplier': headMultiplier,
+    'magSize': magSize,
+    'fireGapMs': fireGapMs,
+    'auto': auto,
+    'reloadMs': reloadMs,
+  };
 }
 
 const refWeapons = <String, RefWeapon>{
   'viper': RefWeapon(
-      id: 'viper', name: 'Viper P9', kind: 'Pistol', caliber: '9mm', damage: 18, headMultiplier: 2,
-      magSize: 12, fireGapMs: 220, auto: false, reloadMs: 1400),
+    id: 'viper',
+    name: 'Viper P9',
+    kind: 'Pistol',
+    caliber: '9mm',
+    damage: 18,
+    headMultiplier: 2,
+    magSize: 12,
+    fireGapMs: 220,
+    auto: false,
+    reloadMs: 1400,
+  ),
   'hornet': RefWeapon(
-      id: 'hornet', name: 'Hornet SMG', kind: 'SMG', caliber: '9mm', damage: 12, headMultiplier: 1.5,
-      magSize: 30, fireGapMs: 90, auto: true, reloadMs: 1900),
+    id: 'hornet',
+    name: 'Hornet SMG',
+    kind: 'SMG',
+    caliber: '9mm',
+    damage: 12,
+    headMultiplier: 1.5,
+    magSize: 30,
+    fireGapMs: 90,
+    auto: true,
+    reloadMs: 1900,
+  ),
   'falcon': RefWeapon(
-      id: 'falcon', name: 'Falcon AR', kind: 'Rifle', caliber: '5.56mm', damage: 22, headMultiplier: 1.75,
-      magSize: 30, fireGapMs: 130, auto: true, reloadMs: 2300),
+    id: 'falcon',
+    name: 'Falcon AR',
+    kind: 'Rifle',
+    caliber: '5.56mm',
+    damage: 22,
+    headMultiplier: 1.75,
+    magSize: 30,
+    fireGapMs: 130,
+    auto: true,
+    reloadMs: 2300,
+  ),
   'longbow': RefWeapon(
-      id: 'longbow', name: 'Longbow', kind: 'Sniper', caliber: '7.62mm', damage: 65, headMultiplier: 2,
-      magSize: 5, fireGapMs: 1300, auto: false, reloadMs: 3000),
+    id: 'longbow',
+    name: 'Longbow',
+    kind: 'Sniper',
+    caliber: '7.62mm',
+    damage: 65,
+    headMultiplier: 2,
+    magSize: 5,
+    fireGapMs: 1300,
+    auto: false,
+    reloadMs: 3000,
+  ),
 };
 
 const refWeaponOrder = ['viper', 'hornet', 'falcon', 'longbow'];
@@ -105,6 +144,10 @@ class RefPlayer {
   final String name;
   String team;
   RefHsv? color;
+
+  /// How the player looks, from their scan (colour counts only). Kept in
+  /// memory for this game and shared only with the phones in it.
+  Map<String, dynamic>? looks;
   bool connected = true;
   int shield;
   int frozenUntil = 0;
@@ -155,12 +198,7 @@ class RefRoom {
 /// The answer to one request: ok, or a reason code the phone turns into text.
 class RefResult {
   const RefResult.ok({this.room, this.player, this.pulseId, this.weapon, this.event}) : reason = null;
-  const RefResult.fail(this.reason)
-      : room = null,
-        player = null,
-        pulseId = null,
-        weapon = null,
-        event = null;
+  const RefResult.fail(this.reason) : room = null, player = null, pulseId = null, weapon = null, event = null;
   final String? reason;
   final RefRoom? room;
   final RefPlayer? player;
@@ -174,8 +212,8 @@ const _codeLetters = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 
 class Referee {
   Referee({this.rules = const Rules(), int Function()? now, Random? random})
-      : now = now ?? (() => DateTime.now().millisecondsSinceEpoch),
-        _rand = random ?? Random.secure();
+    : now = now ?? (() => DateTime.now().millisecondsSinceEpoch),
+      _rand = random ?? Random.secure();
 
   final Rules rules;
   final int Function() now;
@@ -245,18 +283,26 @@ class Referee {
     return const RefResult.ok();
   }
 
-  RefResult setColor(RefRoom room, String playerId, double h, double s, double v) {
+  /// Saves a player's scan. With [looks] (how they look, Wi-Fi games only)
+  /// players are told apart by more than colour, so grey or black clothes
+  /// and two players in similar colours are fine.
+  RefResult setColor(RefRoom room, String playerId, double h, double s, double v, {Object? looks}) {
     if (room.phase != 'lobby') return const RefResult.fail('match_running');
     final player = room.players[playerId];
     if (player == null) return const RefResult.fail('not_in_room');
     final valid = h.isFinite && h >= 0 && h < 360 && s.isFinite && s >= 0 && s <= 1 && v.isFinite && v >= 0 && v <= 1;
     if (!valid) return const RefResult.fail('bad_color');
-    if (s < 0.25 || v < 0.2) return const RefResult.fail('color_too_dull');
-    for (final other in room.players.values) {
-      if (other.id != playerId && other.color != null && hueDistance(other.color!.h, h) < 25) {
-        return const RefResult.fail('color_too_close');
+    final appearance = looks == null ? null : Appearance.fromJson(looks);
+    if (looks != null && appearance == null) return const RefResult.fail('bad_looks');
+    if (appearance == null) {
+      if (s < 0.25 || v < 0.2) return const RefResult.fail('color_too_dull');
+      for (final other in room.players.values) {
+        if (other.id != playerId && other.color != null && hueDistance(other.color!.h, h) < 25) {
+          return const RefResult.fail('color_too_close');
+        }
       }
     }
+    player.looks = appearance?.toJson();
     player.color = RefHsv((h * 10).round() / 10, (s * 100).round() / 100, (v * 100).round() / 100);
     return const RefResult.ok();
   }
@@ -379,15 +425,17 @@ class Referee {
       shooter.tags += 1;
       room.score[shooter.team] = room.score[shooter.team]! + 1;
     }
-    return RefResult.ok(event: {
-      'shooterId': shooterId,
-      'targetId': targetId,
-      'weapon': pulse.weapon,
-      'part': part,
-      'damage': damage,
-      'frozen': frozen,
-      'targetShield': target.shield,
-    });
+    return RefResult.ok(
+      event: {
+        'shooterId': shooterId,
+        'targetId': targetId,
+        'weapon': pulse.weapon,
+        'part': part,
+        'damage': damage,
+        'frozen': frozen,
+        'targetShield': target.shield,
+      },
+    );
   }
 
   /// Ends the round when its time is up. Returns true if it just ended.
@@ -431,9 +479,7 @@ class Referee {
         'freezeMs': rules.freezeMs,
         'weapons': [for (final id in refWeaponOrder) refWeapons[id]!.toJson()],
       },
-      'players': [
-        for (final p in room.players.values) _publicPlayer(room, p, t),
-      ],
+      'players': [for (final p in room.players.values) _publicPlayer(room, p, t)],
     };
   }
 
@@ -444,6 +490,7 @@ class Referee {
       'name': p.name,
       'team': p.team,
       'color': p.color?.toJson(),
+      if (p.looks != null) 'looks': p.looks,
       'connected': p.connected,
       'shield': p.shield,
       'frozenMs': max(0, p.frozenUntil - t),
@@ -467,7 +514,8 @@ class Referee {
   String _newCode() {
     for (;;) {
       final code = String.fromCharCodes(
-          List.generate(4, (_) => _codeLetters.codeUnitAt(_rand.nextInt(_codeLetters.length))));
+        List.generate(4, (_) => _codeLetters.codeUnitAt(_rand.nextInt(_codeLetters.length))),
+      );
       if (!rooms.containsKey(code)) return code;
     }
   }

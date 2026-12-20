@@ -48,7 +48,7 @@ String cantReachText(String host) =>
 
 /// Joins [game]. If the name is taken there, adds a number ("Asha 2").
 Future<WifiSeat> joinWifiGame(LanGame game, String name) async {
-  final client = GameClient();
+  final client = GameClient()..local = true;
   try {
     await client.connect(game.url);
   } catch (_) {
@@ -82,7 +82,7 @@ Future<WifiSeat> hostWifiGame(LanNode node, String name, {int? roundMs}) async {
   } catch (_) {
     throw WifiProblem("Couldn't start a game on this phone. Close other apps that host games and try again.");
   }
-  final client = GameClient();
+  final client = GameClient()..local = true;
   try {
     await client.connect('ws://127.0.0.1:${server.port}');
     final problem = await client.create(name);

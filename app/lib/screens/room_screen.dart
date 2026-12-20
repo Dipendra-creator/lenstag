@@ -4,6 +4,7 @@ import '../main.dart';
 import '../net/game_client.dart';
 import '../net/models.dart';
 import '../widgets/color_swatch.dart';
+import '../widgets/neon.dart';
 import 'calibrate_screen.dart';
 import 'game_view.dart';
 
@@ -56,21 +57,29 @@ class _Lost extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.wifi_off, size: 48, color: neonPink),
-              const SizedBox(height: 12),
-              const Text(
-                'Lost the game. The phone running it may have closed LensTag or gone out of Wi-Fi range.',
-                textAlign: TextAlign.center,
+      body: NeonBackground(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: GlassPanel(
+              glow: neonPink,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.wifi_off, size: 44, color: neonPink),
+                  const SizedBox(height: 12),
+                  const Text('Lost the game', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'The phone running it may have closed LensTag or gone out of Wi-Fi range.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70),
+                  ),
+                  const SizedBox(height: 18),
+                  NeonButton(label: 'Back', onPressed: () => Navigator.of(context).pop()),
+                ],
               ),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back')),
-            ],
+            ),
           ),
         ),
       ),
@@ -78,53 +87,19 @@ class _Lost extends StatelessWidget {
   }
 }
 
-class _WifiCard extends StatelessWidget {
-  const _WifiCard({required this.note, required this.alone});
-  final WifiNote note;
-  final bool alone;
-
-  @override
-  Widget build(BuildContext context) {
-    final lines = note.hosting
-        ? [
-            'Game on this Wi-Fi. Phones on the same Wi-Fi that open LensTag join this lobby by themselves.',
-            'Keep LensTag open on this phone: it runs the game for everyone.',
-            if (note.address != null)
-              "If a phone doesn't find this game by itself, it can open 'Play through a server instead' "
-                  'and use ${note.address} with the room code above.',
-            if (alone)
-              "Nobody yet? Some Wi-Fi (guest or office networks) stops phones from seeing each other. "
-                  'A phone hotspot always works: one phone turns its hotspot on and everyone connects to it.',
-          ]
-        : [
-            "Game on this Wi-Fi, run by ${note.hostName}'s phone. If that phone closes LensTag, the game ends.",
-          ];
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.wifi, color: neonCyan),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final l in lines)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(l, style: const TextStyle(color: Colors.white70)),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+/// The lines about a Wi-Fi game, shown when the info button is tapped.
+List<String> _wifiLines(WifiNote note, bool alone) => note.hosting
+    ? [
+        'Phones on the same Wi-Fi that open LensTag join this lobby by themselves.',
+        'Keep LensTag open on this phone: it runs the game for everyone.',
+        if (note.address != null)
+          "If a phone doesn't find this game, it can tap Play online, put ${note.address} as the server "
+              'and use the room code.',
+        if (alone)
+          'Nobody yet? Some Wi-Fi (guest or office networks) stops phones from seeing each other. '
+              'A phone hotspot always works: one phone turns its hotspot on and everyone connects to it.',
+      ]
+    : ["${note.hostName}'s phone runs this game. If that phone closes LensTag, the game ends."];
 
 class _Lobby extends StatelessWidget {
   const _Lobby({required this.client, required this.room, this.wifi});
@@ -133,87 +108,311 @@ class _Lobby extends StatelessWidget {
   final WifiNote? wifi;
 
   Future<void> _start(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => const _SafetyCheck(),
-    );
+    final ok = await showDialog<bool>(context: context, builder: (context) => const _SafetyCheck());
     if (ok != true) return;
     final problem = await client.start();
     if (problem != null && context.mounted) _toast(context, problem);
   }
 
+  void _scan(BuildContext context) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => CalibrateScreen(client: client)));
+
+  Widget _codePanel(BuildContext context) {
+    final note = wifi;
+    final alone = room.players.length < 2;
+    return GlassPanel(
+      glow: neonCyan,
+      padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SectionLabel(note == null ? 'Online room' : 'Wi-Fi game'),
+                const SizedBox(height: 4),
+                ShaderMask(
+                  shaderCallback: (b) => const LinearGradient(colors: [neonCyan, neonPink]).createShader(b),
+                  child: Text(
+                    room.code,
+                    style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w900, letterSpacing: 10, height: 1.1),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    if (!client.connected) ...[
+                      const PulseDot(color: neonPink, size: 6),
+                      const Text('Reconnecting...', style: TextStyle(color: neonPink, fontSize: 12.5)),
+                    ] else ...[
+                      const PulseDot(color: Color(0xFF3DFFA0), size: 6),
+                      Text(
+                        '${room.players.length} ${room.players.length == 1 ? 'player' : 'players'} in the lobby',
+                        style: const TextStyle(color: Colors.white60, fontSize: 12.5),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (note != null)
+            IconButton(
+              tooltip: 'About this game',
+              icon: Icon(alone ? Icons.help_outline : Icons.info_outline, color: Colors.white60),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Row(
+                    children: [
+                      Icon(Icons.wifi, color: neonCyan),
+                      SizedBox(width: 10),
+                      Text('Wi-Fi game'),
+                    ],
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final l in _wifiLines(note, alone))
+                        Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(l)),
+                    ],
+                  ),
+                  actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _controls(BuildContext context) {
+    final me = client.me;
+    if (me == null) return const SizedBox.shrink();
+    final scanned = me.color != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Team picker.
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+          child: Row(
+            children: [
+              for (final team in const ['red', 'blue'])
+                Expanded(
+                  child: GestureDetector(
+                    onTap: me.team == team
+                        ? null
+                        : () async {
+                            final problem = await client.setTeam(team);
+                            if (problem != null && context.mounted) _toast(context, problem);
+                          },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: me.team == team ? teamColor(team).withValues(alpha: 0.9) : Colors.transparent,
+                        boxShadow: [
+                          if (me.team == team) BoxShadow(color: teamColor(team).withValues(alpha: 0.4), blurRadius: 14),
+                        ],
+                      ),
+                      child: Text(
+                        team == 'red' ? 'Red side' : 'Blue side',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: me.team == team ? Colors.white : Colors.white54,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (!scanned)
+          NeonButton(
+            label: 'Scan me',
+            icon: Icons.center_focus_strong,
+            colors: const [neonPink, neonViolet],
+            onPressed: () => _scan(context),
+          )
+        else
+          GhostButton(label: 'Scan me again', icon: Icons.center_focus_strong, onPressed: () => _scan(context)),
+        const SizedBox(height: 12),
+        if (client.isHost)
+          NeonButton(label: 'Start round', icon: Icons.play_arrow_rounded, onPressed: () => _start(context))
+        else
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              PulseDot(size: 6),
+              Text('Waiting for the host to start', style: TextStyle(color: Colors.white60)),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _team(String team) {
+    final players = room.players.where((p) => p.team == team).toList();
+    final c = teamColor(team);
+    return GlassPanel(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+      glow: c,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                team == 'red' ? 'RED SIDE' : 'BLUE SIDE',
+                style: TextStyle(color: c, fontWeight: FontWeight.w900, letterSpacing: 1.4, fontSize: 13),
+              ),
+              const Spacer(),
+              Text(
+                '${players.length}',
+                style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (players.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Text(
+                'Nobody yet',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white30),
+              ),
+            ),
+          for (final p in players)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  PlayerAvatar(name: p.name, color: p.color == null ? null : toColor(p.color!), ring: c, size: 36),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          p.name + (p.id == client.playerId ? ' (you)' : ''),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [
+                            if (p.id == room.hostId)
+                              const Tag('Host', color: Color(0xFFFFD43D), icon: Icons.star_rounded),
+                            if (p.color == null)
+                              const Tag('Needs scan', color: Colors.white54, icon: Icons.hourglass_empty)
+                            else
+                              const Tag('Ready', color: Color(0xFF3DFFA0), icon: Icons.check_rounded),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final me = client.me;
+    final wide = isWide(context);
+    final teams = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: _team('red')),
+        const SizedBox(width: 12),
+        Expanded(child: _team('blue')),
+      ],
+    );
+    const tip = Text(
+      'Each player taps Scan me once. On Wi-Fi, LensTag learns how you look (hair, face, clothes) on the game '
+      'phones only, so any clothes work. Online games use a bright shirt or band.',
+      style: TextStyle(color: Colors.white38, fontSize: 12),
+    );
     return Scaffold(
-      appBar: AppBar(title: const Text('Lobby')),
-      body: ListView(
-        padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 20),
-        children: [
-          const Text('Room code', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
-          Text(
-            room.code,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 56, fontWeight: FontWeight.w800, letterSpacing: 10, color: neonCyan),
-          ),
-          if (!client.connected)
-            const Text('Reconnecting...', textAlign: TextAlign.center, style: TextStyle(color: neonPink)),
-          if (wifi != null) ...[
-            const SizedBox(height: 8),
-            _WifiCard(note: wifi!, alone: room.players.length < 2),
-          ],
-          const SizedBox(height: 16),
-          for (final team in const ['red', 'blue']) ...[
-            Text(
-              team == 'red' ? 'Red side' : 'Blue side',
-              style: TextStyle(color: teamColor(team), fontWeight: FontWeight.w700, fontSize: 16),
-            ),
-            for (final p in room.players.where((p) => p.team == team))
-              ListTile(
-                leading: ColorDot(color: p.color),
-                title: Text(p.name + (p.id == room.hostId ? '  (host)' : '')),
-                subtitle: Text(p.color == null ? 'Colour not scanned yet' : 'Ready'),
-                trailing: p.color == null
-                    ? const Icon(Icons.hourglass_empty, color: Colors.white38)
-                    : const Icon(Icons.check_circle, color: Colors.greenAccent),
+      body: NeonBackground(
+        child: SafeArea(
+          child: Stack(
+            children: [
+              if (wide)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(56, 12, 24, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 300,
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [_codePanel(context), const SizedBox(height: 14), _controls(context)],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 20),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [teams, const SizedBox(height: 12), tip],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                ListView(
+                  padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 56),
+                  children: [
+                    _codePanel(context),
+                    const SizedBox(height: 14),
+                    _controls(context),
+                    const SizedBox(height: 16),
+                    teams,
+                    const SizedBox(height: 12),
+                    tip,
+                  ],
+                ),
+              Positioned(
+                left: 4,
+                top: 4,
+                child: IconButton(
+                  tooltip: 'Leave',
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
               ),
-            const SizedBox(height: 8),
-          ],
-          const SizedBox(height: 8),
-          if (me != null) ...[
-            OutlinedButton.icon(
-              onPressed: () async {
-                final problem = await client.setTeam(me.team == 'red' ? 'blue' : 'red');
-                if (problem != null && context.mounted) _toast(context, problem);
-              },
-              icon: const Icon(Icons.swap_horiz),
-              label: Text('Switch to ${me.team == 'red' ? 'Blue' : 'Red'} side'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => CalibrateScreen(client: client)),
-              ),
-              icon: const Icon(Icons.palette_outlined),
-              label: Text(me.color == null ? 'Scan my colour' : 'Scan my colour again'),
-            ),
-          ],
-          const SizedBox(height: 16),
-          if (client.isHost)
-            FilledButton.icon(
-              onPressed: () => _start(context),
-              icon: const Icon(Icons.play_arrow),
-              label: const Text('Start round'),
-            )
-          else
-            const Text('Waiting for the host to start...', textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          const Text(
-            'Each player wears one bright item (T-shirt, bib or armband) in a colour nobody else has. '
-            'Scan it once in the light you will play in.',
-            style: TextStyle(color: Colors.white60),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -272,50 +471,111 @@ class _Results extends StatelessWidget {
     final winner = room.scoreRed == room.scoreBlue
         ? 'Draw!'
         : room.scoreRed > room.scoreBlue
-            ? 'Red side wins!'
-            : 'Blue side wins!';
+        ? 'Red side wins!'
+        : 'Blue side wins!';
+    final winColor = room.scoreRed == room.scoreBlue ? neonCyan : (room.scoreRed > room.scoreBlue ? teamRed : teamBlue);
     final ranked = [...room.players]..sort((a, b) => b.tags != a.tags ? b.tags - a.tags : b.hits - a.hits);
     final mvp = ranked.isEmpty ? null : ranked.first;
     return Scaffold(
-      appBar: AppBar(title: const Text('Round over'), automaticallyImplyLeading: false),
-      body: ListView(
-        padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 20),
-        children: [
-          Text(winner, textAlign: TextAlign.center, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text('${room.scoreRed}', style: const TextStyle(fontSize: 48, color: teamRed, fontWeight: FontWeight.w800)),
-              const Text('  :  ', style: TextStyle(fontSize: 40)),
-              Text('${room.scoreBlue}', style: const TextStyle(fontSize: 48, color: teamBlue, fontWeight: FontWeight.w800)),
-            ],
-          ),
-          if (mvp != null && mvp.tags > 0)
-            Text('MVP: ${mvp.name}', textAlign: TextAlign.center, style: const TextStyle(color: neonCyan, fontSize: 18)),
-          const SizedBox(height: 16),
-          for (final p in ranked)
-            ListTile(
-              leading: ColorDot(color: p.color),
-              title: Text(p.name, style: TextStyle(color: teamColor(p.team))),
-              subtitle: Text('${p.hits} hits, ${p.headshots} headshots, from ${p.pulses} shots (${p.accuracy}%)'
-                  '${p.suspect ? '  · unusually accurate, check it' : ''}'),
-              trailing: Text('${p.tags} tags', style: const TextStyle(fontWeight: FontWeight.w700)),
+      body: NeonBackground(
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                children: [
+                  GlassPanel(
+                    glow: winColor,
+                    child: Column(
+                      children: [
+                        Text(
+                          winner,
+                          style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: winColor),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '${room.scoreRed}',
+                              style: const TextStyle(fontSize: 46, color: teamRed, fontWeight: FontWeight.w900),
+                            ),
+                            const Text('  :  ', style: TextStyle(fontSize: 36, color: Colors.white38)),
+                            Text(
+                              '${room.scoreBlue}',
+                              style: const TextStyle(fontSize: 46, color: teamBlue, fontWeight: FontWeight.w900),
+                            ),
+                          ],
+                        ),
+                        if (mvp != null && mvp.tags > 0)
+                          Tag('MVP  ${mvp.name}', color: const Color(0xFFFFD43D), icon: Icons.emoji_events_rounded),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GlassPanel(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Column(
+                      children: [
+                        for (final p in ranked)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              children: [
+                                PlayerAvatar(
+                                  name: p.name,
+                                  color: p.color == null ? null : toColor(p.color!),
+                                  ring: teamColor(p.team),
+                                  size: 34,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        p.name,
+                                        style: TextStyle(color: teamColor(p.team), fontWeight: FontWeight.w800),
+                                      ),
+                                      Text(
+                                        '${p.hits} hits, ${p.headshots} headshots, from ${p.pulses} shots (${p.accuracy}%)'
+                                        '${p.suspect ? '  · unusually accurate, check it' : ''}',
+                                        style: const TextStyle(color: Colors.white54, fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text('${p.tags} tags', style: const TextStyle(fontWeight: FontWeight.w900)),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (client.isHost)
+                    NeonButton(
+                      label: 'Play again',
+                      icon: Icons.replay_rounded,
+                      onPressed: () async {
+                        final problem = await client.start();
+                        if (problem != null && context.mounted) _toast(context, problem);
+                      },
+                    )
+                  else
+                    const Text(
+                      'Waiting for the host to start the next round...',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white60),
+                    ),
+                  const SizedBox(height: 6),
+                  TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Leave room')),
+                ],
+              ),
             ),
-          const SizedBox(height: 16),
-          if (client.isHost)
-            FilledButton.icon(
-              onPressed: () async {
-                final problem = await client.start();
-                if (problem != null && context.mounted) _toast(context, problem);
-              },
-              icon: const Icon(Icons.replay),
-              label: const Text('Play again'),
-            )
-          else
-            const Text('Waiting for the host to start the next round...', textAlign: TextAlign.center),
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Leave room')),
-        ],
+          ),
+        ),
       ),
     );
   }

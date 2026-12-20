@@ -27,7 +27,10 @@ void main() {
 }
 
 class LensTagApp extends StatelessWidget {
-  const LensTagApp({super.key});
+  const LensTagApp({super.key, this.home});
+
+  /// The first screen; the home screen unless a preview or test sets another.
+  final Widget? home;
 
   @override
   Widget build(BuildContext context) {
@@ -39,10 +42,47 @@ class LensTagApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(
           seedColor: neonCyan,
           brightness: Brightness.dark,
+          primary: neonCyan,
+          secondary: neonPink,
+          surface: const Color(0xFF0E1430),
         ),
-        scaffoldBackgroundColor: const Color(0xFF0B0F1A),
+        scaffoldBackgroundColor: const Color(0xFF060914),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white.withValues(alpha: 0.05),
+          labelStyle: const TextStyle(color: Colors.white60),
+          floatingLabelStyle: const TextStyle(color: neonCyan),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: neonCyan, width: 1.6),
+          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF151C40),
+          contentTextStyle: const TextStyle(color: Colors.white),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xFF0E1430),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? neonCyan : Colors.white54,
+          ),
+          trackColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? neonCyan.withValues(alpha: 0.35) : Colors.white12,
+          ),
+        ),
       ),
-      home: const HomeScreen(),
+      home: home ?? const HomeScreen(),
     );
   }
 }

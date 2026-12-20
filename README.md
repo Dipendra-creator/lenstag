@@ -12,7 +12,7 @@
 </p>
 
 **LensTag** is a team tag game you play outside with real phones.<br>
-Everyone wears one bright colour, splits into a Red side and a Blue side, picks from four
+Everyone scans themselves once, splits into a Red side and a Blue side, picks from four
 on-screen guns, and tags the other side by putting the ring on them and pressing **FIRE**.
 Hit the head for extra damage. The phone sees the player, a referee checks every shot, and
 nobody needs a toy gun, a vest or any extra hardware. You play with the phone held sideways.
@@ -74,13 +74,15 @@ download for them yet.
 <img src="docs/media/icons/pose.svg" width="44" alt=""><br>
 <b>Sees the player, not just a colour</b><br>
 Google ML Kit pose detection finds the shoulders and hips of the person in view and builds a
-chest box. A hit only counts when the ring sits inside it.
+chest box. A hit only counts when the ring sits inside it, the body looks like a real person,
+and it stays there for most of the last few frames, so shooting a wall or a poster does nothing.
 </td>
 <td width="33%" valign="top">
 <img src="docs/media/icons/colour.svg" width="44" alt=""><br>
 <b>Knows who you hit</b><br>
-Each player scans one bright item (a shirt, bib or armband) before the round. The colour under
-the ring is matched to those scans, so the phone knows it was Neha and not Kabir.
+Each player taps **Scan me** once (selfie camera, or a friend scans them). On Wi-Fi the phone
+learns the colours of their hair, face and clothes, so two people in the same white shirt are
+still told apart. Only colour counts are shared, between the game phones, and only for that game.
 </td>
 <td width="33%" valign="top">
 <img src="docs/media/icons/referee.svg" width="44" alt=""><br>
@@ -235,7 +237,8 @@ All messages are small JSON objects with a `t` field. The full list is in
 | Frozen | At 0 shield a player is frozen for 10 s, then comes back with a full shield and a full load of ammo |
 | Guns | Each gun's magazine, fire rate (with a little slack for Wi-Fi) and reload are enforced by the server; changing guns takes 0.45 s and cancels a reload |
 | A hit counts when | it uses your own shot id, at most 1.5 s old, once; the target is on the other side and not frozen; confidence is at least 0.6 |
-| Colours | Too dull, or within 25° of another player's hue, is refused at scan time |
+| Scans | Wi-Fi games: any clothes, matched by hair, face and clothes colours. Online games: one bright colour; too dull, or within 25° of another player's hue, is refused |
+| Enemy radar | A rough hot/cold hint from Bluetooth signal strength between game phones; never a distance or direction |
 | Fair play | Over 90% hits across 20+ shots is flagged in the results; more than 30 messages a second from one phone are dropped |
 
 The rules live in `DEFAULT_RULES` in [server/src/game.ts](server/src/game.ts) and the guns in
@@ -295,11 +298,11 @@ Then `flutter run` with the iPhone connected.
 
 1. Everyone joins the same Wi-Fi (or one phone's hotspot), opens LensTag, enters a name and taps
    **Play on this Wi-Fi**. The first phone hosts and everyone else lands in its lobby. Keep
-   LensTag open on the host phone: it runs the game. With a server instead, open **Play through
-   a server instead**: one player taps **Host a room** and reads out the 4-letter code, and
-   everyone else enters the server address and the code and taps **Join**.
-2. Everyone wears one bright item in a colour nobody else has, taps **Scan my colour** and fills
-   the square with it from about one step away.
+   LensTag open on the host phone: it runs the game. On different networks, tap **Play online**:
+   one player taps **Host a new room** and reads out the 4-letter code, and everyone else enters
+   the code and taps **Join**. It uses the LensTag server at `wss://lenstag.revvlabs.tech`.
+2. Everyone taps **Scan me** and holds the phone out until the bar fills (or **Scan a friend**,
+   head to knees). Online games need one bright shirt or band each.
 3. Switch sides if you need to. The host taps **Start round** and ticks the safety check.
 4. Hold the phone sideways. Put the ring on an opponent and press **FIRE** (hold it for the
    Hornet and Falcon). Aim for the head for more damage. Tap **SCOPE** to zoom in and **OUT** to
@@ -357,8 +360,11 @@ Things to check the first time it runs on real phones:
   shows (the colour is read from the chest).
 - **Sound and fire rate.** Hold **FIRE** with the Hornet for a full magazine and check the shots
   don't lag and the count matches.
-- **Colours outdoors.** The hue window in `matchColor` (`lib/vision/color_math.dart`) will need
-  tuning with real shirts in sunlight and shade.
+- **Who was hit.** The look-matching thresholds in `identify` (`lib/vision/appearance.dart`) are
+  first guesses. Test two people in the same shirt, sun and shade, and selfie scans against
+  shots from across the field.
+- **Enemy radar.** The signal-strength steps in `heatFor` (`lib/net/radar.dart`) need real
+  phones; walls and pockets change Bluetooth a lot.
 - **Range.** Note the distance where tags stop working, and whether two people overlapping
   ever gives the wrong name.
 - **Wi-Fi play.** Check that three or more phones on home Wi-Fi all land in one lobby, then try a

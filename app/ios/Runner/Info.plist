@@ -65,6 +65,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>LensTag uses Bluetooth to give a rough hint when a player from the other side is nearby.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>LensTag uses the camera to see who you are aiming at. The picture stays on your phone.</string>
 	<key>NSLocalNetworkUsageDescription</key>

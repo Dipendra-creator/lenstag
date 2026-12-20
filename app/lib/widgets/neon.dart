@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
@@ -10,112 +8,24 @@ const inkDeep = Color(0xFF060914);
 const inkMid = Color(0xFF0C1230);
 const neonViolet = Color(0xFF8B5CFF);
 
-/// Dark backdrop with slowly drifting glows and a faint grid.
-class NeonBackground extends StatefulWidget {
-  const NeonBackground({super.key, required this.child, this.animate = true});
+/// Dark backdrop with soft cyan, pink and violet glows and a faint grid. It
+/// is a picture drawn ahead of time (see tool/art/), so it costs the phone
+/// nothing to show.
+class NeonBackground extends StatelessWidget {
+  const NeonBackground({super.key, required this.child});
   final Widget child;
-  final bool animate;
-
-  @override
-  State<NeonBackground> createState() => _NeonBackgroundState();
-}
-
-class _NeonBackgroundState extends State<NeonBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(seconds: 18));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _runIfAllowed(context, _t, widget.animate);
-  }
-
-  @override
-  void dispose() {
-    _t.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.expand,
       children: [
-        RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: _t,
-            builder: (context, _) => CustomPaint(painter: _BackdropPainter(_t.value)),
-          ),
-        ),
-        widget.child,
+        const ColoredBox(color: inkDeep),
+        Image.asset('assets/ui/backdrop.png', fit: BoxFit.cover, gaplessPlayback: true),
+        child,
       ],
     );
   }
-}
-
-class _BackdropPainter extends CustomPainter {
-  _BackdropPainter(this.t);
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [inkDeep, inkMid, inkDeep],
-        ).createShader(rect),
-    );
-    final a = t * 2 * math.pi;
-    void glow(Offset c, double r, Color color) {
-      canvas.drawCircle(
-        c,
-        r,
-        Paint()
-          ..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)])
-              .createShader(Rect.fromCircle(center: c, radius: r)),
-      );
-    }
-
-    final s = size.shortestSide;
-    glow(
-      Offset(size.width * (0.18 + 0.05 * math.cos(a)), size.height * (0.2 + 0.06 * math.sin(a))),
-      s * 0.75,
-      neonCyan.withValues(alpha: 0.16),
-    );
-    glow(
-      Offset(size.width * (0.85 + 0.04 * math.sin(a)), size.height * (0.85 + 0.05 * math.cos(a))),
-      s * 0.8,
-      neonPink.withValues(alpha: 0.14),
-    );
-    glow(
-      Offset(size.width * 0.55, size.height * (0.05 + 0.04 * math.sin(a * 2))),
-      s * 0.5,
-      neonViolet.withValues(alpha: 0.10),
-    );
-
-    // A faint grid, fading towards the top.
-    final grid = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment.topCenter,
-        colors: [Colors.white.withValues(alpha: 0.06), Colors.white.withValues(alpha: 0)],
-      ).createShader(rect)
-      ..strokeWidth = 1;
-    const gap = 36.0;
-    final shift = (t * gap * 4) % gap;
-    for (var x = -gap + shift; x < size.width; x += gap) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (var y = shift; y < size.height; y += gap) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_BackdropPainter old) => old.t != t;
 }
 
 /// A frosted panel with a thin bright edge.
@@ -138,10 +48,7 @@ class GlassPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
     return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: r,
-        boxShadow: [if (glow != null) BoxShadow(color: glow!.withValues(alpha: 0.18), blurRadius: 40, spreadRadius: 2)],
-      ),
+      decoration: BoxDecoration(borderRadius: r),
       // No backdrop blur: the backdrop is soft glows anyway, and blurring an
       // animated background every frame costs slower phones a lot.
       child: DecoratedBox(
@@ -188,15 +95,6 @@ class NeonButton extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
           gradient: LinearGradient(colors: colors),
-          boxShadow: [
-            if (enabled)
-              BoxShadow(
-                color: colors.first.withValues(alpha: 0.30),
-                blurRadius: 24,
-                spreadRadius: -4,
-                offset: const Offset(0, 8),
-              ),
-          ],
         ),
         child: Material(
           type: MaterialType.transparency,
@@ -282,137 +180,28 @@ class SectionLabel extends StatelessWidget {
   }
 }
 
-/// The LensTag mark: a lens ring with a crosshair, gently turning.
-class LensTagMark extends StatefulWidget {
-  const LensTagMark({super.key, this.size = 96, this.animate = true});
+/// The LensTag mark: a lens ring with a crosshair.
+class LensTagMark extends StatelessWidget {
+  const LensTagMark({super.key, this.size = 96});
   final double size;
-  final bool animate;
 
   @override
-  State<LensTagMark> createState() => _LensTagMarkState();
+  Widget build(BuildContext context) =>
+      Image.asset('assets/ui/mark.png', width: size, height: size, filterQuality: FilterQuality.medium);
 }
 
-class _LensTagMarkState extends State<LensTagMark> with SingleTickerProviderStateMixin {
-  late final AnimationController _t = AnimationController(vsync: this, duration: const Duration(seconds: 6));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _runIfAllowed(context, _t, widget.animate);
-  }
-
-  @override
-  void dispose() {
-    _t.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: SizedBox.square(
-        dimension: widget.size,
-        child: AnimatedBuilder(
-          animation: _t,
-          builder: (context, _) => CustomPaint(painter: _MarkPainter(_t.value)),
-        ),
-      ),
-    );
-  }
-}
-
-class _MarkPainter extends CustomPainter {
-  _MarkPainter(this.t);
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.shortestSide / 2;
-    final sweep = SweepGradient(
-      colors: const [neonCyan, neonViolet, neonPink, neonCyan],
-      transform: GradientRotation(t * 2 * math.pi),
-    ).createShader(Rect.fromCircle(center: c, radius: r));
-
-    // Soft glow behind.
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(colors: [neonCyan.withValues(alpha: 0.25), neonCyan.withValues(alpha: 0)])
-            .createShader(Rect.fromCircle(center: c, radius: r)),
-    );
-
-    // Outer ring in segments, turning.
-    final outer = Paint()
-      ..shader = sweep
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = r * 0.07
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 4; i++) {
-      final start = t * 2 * math.pi + i * math.pi / 2 + 0.18;
-      canvas.drawArc(Rect.fromCircle(center: c, radius: r * 0.86), start, math.pi / 2 - 0.36, false, outer);
-    }
-
-    // Inner lens.
-    canvas.drawCircle(
-      c,
-      r * 0.52,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = r * 0.05
-        ..color = Colors.white.withValues(alpha: 0.9),
-    );
-    canvas.drawCircle(
-      c,
-      r * 0.36,
-      Paint()
-        ..shader = const RadialGradient(colors: [Color(0xFF2A3A7A), inkDeep])
-            .createShader(Rect.fromCircle(center: c, radius: r * 0.36)),
-    );
-
-    // Crosshair ticks.
-    final tick = Paint()
-      ..color = neonCyan
-      ..strokeWidth = r * 0.06
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 4; i++) {
-      final ang = i * math.pi / 2;
-      final d = Offset(math.cos(ang), math.sin(ang));
-      canvas.drawLine(c + d * (r * 0.62), c + d * (r * 0.74), tick);
-    }
-
-    // Pulsing centre dot.
-    final pulse = 0.5 + 0.5 * math.sin(t * 2 * math.pi * 3);
-    canvas.drawCircle(c, r * (0.08 + 0.03 * pulse), Paint()..color = neonPink);
-    canvas.drawCircle(c, r * (0.16 + 0.06 * pulse), Paint()..color = neonPink.withValues(alpha: 0.25 * (1 - pulse)));
-    // Lens glint.
-    canvas.drawCircle(c + Offset(-r * 0.14, -r * 0.14), r * 0.06, Paint()..color = Colors.white.withValues(alpha: 0.7));
-  }
-
-  @override
-  bool shouldRepaint(_MarkPainter old) => old.t != t;
-}
-
-/// "LENSTAG" with the second half in the neon gradient.
+/// "LENSTAG", with "TAG" in the neon gradient (a picture, see tool/art/).
 class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.size = 44});
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final style = TextStyle(fontSize: size, fontWeight: FontWeight.w900, letterSpacing: size * 0.06, height: 1);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('LENS', style: style.copyWith(color: Colors.white)),
-        ShaderMask(
-          shaderCallback: (b) => const LinearGradient(colors: [neonCyan, neonPink]).createShader(b),
-          child: Text('TAG', style: style.copyWith(color: Colors.white)),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Image.asset(
+    'assets/ui/wordmark.png',
+    height: size * 64 / 60,
+    filterQuality: FilterQuality.medium,
+    semanticLabel: 'LensTag',
+  );
 }
 
 /// A dot that softly pulses, for "live" things like searching.
@@ -520,7 +309,6 @@ class PlayerAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         color: fill ?? Colors.white.withValues(alpha: 0.06),
         border: Border.all(color: (ring ?? Colors.white).withValues(alpha: ring == null ? 0.2 : 0.9), width: 2),
-        boxShadow: [if (ring != null) BoxShadow(color: ring!.withValues(alpha: 0.35), blurRadius: 12)],
       ),
       alignment: Alignment.center,
       child: Text(

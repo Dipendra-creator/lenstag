@@ -131,12 +131,19 @@ class _Lobby extends StatelessWidget {
               children: [
                 SectionLabel(note == null ? 'Online room' : 'Wi-Fi game'),
                 const SizedBox(height: 4),
-                ShaderMask(
-                  shaderCallback: (b) => const LinearGradient(colors: [neonCyan, neonPink]).createShader(b),
-                  child: Text(
-                    room.code,
-                    style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w900, letterSpacing: 10, height: 1.1),
-                  ),
+                Row(
+                  children: [
+                    for (var i = 0; i < room.code.length; i++)
+                      Text(
+                        room.code[i],
+                        style: TextStyle(
+                          fontSize: 44,
+                          fontWeight: FontWeight.w900,
+                          height: 1.1,
+                          color: Color.lerp(neonCyan, neonPink, room.code.length < 2 ? 0 : i / (room.code.length - 1)),
+                        ),
+                      ),
+                  ].expand((w) => [w, const SizedBox(width: 10)]).toList(),
                 ),
                 const SizedBox(height: 4),
                 Row(
@@ -220,9 +227,6 @@ class _Lobby extends StatelessWidget {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
                         color: me.team == team ? teamColor(team).withValues(alpha: 0.9) : Colors.transparent,
-                        boxShadow: [
-                          if (me.team == team) BoxShadow(color: teamColor(team).withValues(alpha: 0.4), blurRadius: 14),
-                        ],
                       ),
                       child: Text(
                         team == 'red' ? 'Red side' : 'Blue side',

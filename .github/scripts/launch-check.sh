@@ -35,6 +35,8 @@ if [ -s "$OUT/crash.txt" ]; then
 fi
 grep -nE "flutter|Flutter" "$OUT/logcat.txt" | tail -40
 if [ "$fail" = 1 ]; then
+  echo "--- last lines of the live log ---"
+  tail -n 120 "$OUT/logcat-live.txt" 2>/dev/null || true
   echo "::error::LensTag did not stay open"
   exit 1
 fi

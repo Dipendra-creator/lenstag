@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'screens/home_screen.dart';
 
-const neonCyan = Color(0xFF22E4FF);
-const neonPink = Color(0xFFFF3D9A);
+/// Amber: the colour of what matters on screen (main buttons, your aim).
+const tacAmber = Color(0xFFFFB21E);
+
+/// For warnings and errors.
+const tacAlert = Color(0xFFFF5A3C);
 const teamRed = Color(0xFFFF4D4D);
 const teamBlue = Color(0xFF3D8BFF);
 
@@ -39,48 +42,65 @@ class LensTagApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
+        fontFamily: 'Rajdhani',
         colorScheme: ColorScheme.fromSeed(
-          seedColor: neonCyan,
+          seedColor: tacAmber,
           brightness: Brightness.dark,
-          primary: neonCyan,
-          secondary: neonPink,
-          surface: const Color(0xFF0E1430),
+          primary: tacAmber,
+          onPrimary: const Color(0xFF0A0D0C),
+          secondary: tacAmber,
+          error: tacAlert,
+          surface: const Color(0xFF161B19),
         ),
-        scaffoldBackgroundColor: const Color(0xFF060914),
+        scaffoldBackgroundColor: const Color(0xFF0A0D0C),
+        textTheme: const TextTheme(
+          bodyMedium: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+          bodyLarge: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+          titleMedium: TextStyle(fontWeight: FontWeight.w700),
+        ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: Colors.white.withValues(alpha: 0.05),
-          labelStyle: const TextStyle(color: Colors.white60),
-          floatingLabelStyle: const TextStyle(color: neonCyan),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          fillColor: const Color(0xFF0A0D0C).withValues(alpha: 0.6),
+          labelStyle: const TextStyle(color: Color(0xFF8E9891)),
+          floatingLabelStyle: const TextStyle(color: tacAmber),
+          hintStyle: const TextStyle(color: Color(0xFF5E6762)),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(4), borderSide: BorderSide.none),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+            borderRadius: BorderRadius.circular(4),
+            borderSide: const BorderSide(color: Color(0xFF2F3833)),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: neonCyan, width: 1.6),
+            borderRadius: BorderRadius.circular(4),
+            borderSide: const BorderSide(color: tacAmber, width: 1.6),
           ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         ),
         snackBarTheme: SnackBarThemeData(
           behavior: SnackBarBehavior.floating,
-          backgroundColor: const Color(0xFF151C40),
-          contentTextStyle: const TextStyle(color: Colors.white),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          backgroundColor: const Color(0xFF1F2623),
+          contentTextStyle: const TextStyle(color: Colors.white, fontFamily: 'Rajdhani', fontWeight: FontWeight.w600),
+          shape: BeveledRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
         dialogTheme: DialogThemeData(
-          backgroundColor: const Color(0xFF0E1430),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          backgroundColor: const Color(0xFF161B19),
+          shape: BeveledRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFF2F3833)),
+          ),
+        ),
+        checkboxTheme: CheckboxThemeData(
+          fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? tacAmber : null),
+          checkColor: const WidgetStatePropertyAll(Color(0xFF0A0D0C)),
         ),
         switchTheme: SwitchThemeData(
           thumbColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? neonCyan : Colors.white54,
+            (s) => s.contains(WidgetState.selected) ? tacAmber : Colors.white54,
           ),
           trackColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? neonCyan.withValues(alpha: 0.35) : Colors.white12,
+            (s) => s.contains(WidgetState.selected) ? tacAmber.withValues(alpha: 0.35) : Colors.white12,
           ),
         ),
+        textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: tacAmber)),
       ),
       home: home ?? const HomeScreen(),
     );

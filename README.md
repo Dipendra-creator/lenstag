@@ -18,6 +18,8 @@ Hit the head for extra damage. The phone sees the player, a referee checks every
 nobody needs a toy gun, a vest or any extra hardware. You play with the phone held sideways.
 On one Wi-Fi, the phones find each other by themselves and one of them runs the game, so no
 computer or server is needed.
+Alone? **Practice** puts bots around you on your own phone: turn to find them, and they shoot
+back, so guns, damage, freezing, the radar and the results can all be tried without a second phone.
 
 [Download APK](#download-the-apk) ·
 [Features](#features) ·
@@ -308,6 +310,9 @@ Then `flutter run` with the iPhone connected.
    Hornet and Falcon). Aim for the head for more damage. Tap **SCOPE** to zoom in and **OUT** to
    zoom back. Change guns with the slots on the left and reload with the button beside **FIRE**. At 0 shield a player is frozen for 10 seconds.
 5. When the clock runs out, the results show the score, the MVP and everyone's accuracy.
+
+To practise alone, pick **Practice** on the first screen, choose 1 to 4 bots and a difficulty, and
+tap **Deploy**. The bots stand around you; turn with the phone (or drag the screen) to find them.
    The host can tap **Play again**.
 
 ## Play safe
@@ -379,3 +384,17 @@ Things to check the first time it runs on real phones:
 - Bonjour discovery for iPhone, which needs Apple's permission to send Wi-Fi broadcasts.
 - Short replays of your best tag.
 - More modes, such as capture the flag and free-for-all.
+
+## Look and fonts
+
+<p>
+  <img src="docs/media/screens/1-home.png" width="49%" alt="Home: pick Wi-Fi match, online match or practice">
+  <img src="docs/media/screens/2-lobby.png" width="49%" alt="Squad lobby with red and blue squads">
+  <img src="docs/media/screens/4-practice-round.png" width="49%" alt="A practice round against a bot">
+  <img src="docs/media/screens/5-results.png" width="49%" alt="Round results and scoreboard">
+</p>
+
+
+The look is our own: a made-up terrain map, a hex crest and cut-corner panels, drawn by
+`app/tool/art/render_art_test.dart`. Fonts are Teko and Rajdhani, both free under the SIL Open
+Font License (`app/assets/fonts/OFL-*.txt`).

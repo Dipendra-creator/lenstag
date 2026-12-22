@@ -7,7 +7,8 @@ import '../local/lan.dart';
 import '../local/wifi_play.dart';
 import '../main.dart';
 import '../net/game_client.dart';
-import '../widgets/neon.dart';
+import '../local/practice.dart';
+import '../widgets/tac.dart';
 import 'room_screen.dart';
 
 /// Name, then play on this Wi-Fi (no server needed), or through a server.
@@ -24,6 +25,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _code = TextEditingController();
   bool _busy = false;
   String? _error;
+  _Mode _mode = _Mode.wifi;
 
   /// Listens for games on this Wi-Fi the whole time the app is open.
   LanNode? _node;
@@ -210,8 +212,53 @@ class _HomeScreenState extends State<HomeScreen> {
     client.dispose();
   }
 
-  /// "Play online": server address, host a room, or join one by code.
+  /// Practice against bots on this phone alone.
+  Future<void> _practice() async {
+    final name = await _checkName();
+    if (name == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    PracticeSession session;
+    try {
+      session = await PracticeSession.start(name);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = "Couldn't start practice. Close the app and try again.";
+        });
+      }
+      return;
+    }
+    if (!mounted) return session.close();
+    setState(() => _busy = false);
+    _inRoom = true;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RoomScreen(client: session.client, practice: session),
+      ),
+    );
+    _inRoom = false;
+    await session.close();
+  }
+
+  void _start() {
+    switch (_mode) {
+      case _Mode.wifi:
+        _wifi();
+      case _Mode.online:
+        _openOnline();
+      case _Mode.practice:
+        _practice();
+    }
+  }
+
+  /// "Online match": server address, host a room, or join one by code.
   Future<void> _openOnline() async {
+    final name = await _checkName();
+    if (name == null || !mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -223,27 +270,21 @@ class _HomeScreenState extends State<HomeScreen> {
             constraints: const BoxConstraints(maxWidth: 560),
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: GlassPanel(
-                glow: neonViolet,
+              child: TacPanel(
+                accent: tacAmber,
+                title: 'Online match',
+                opacity: 1,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(Icons.public, color: neonViolet),
-                          SizedBox(width: 10),
-                          Text('Play online', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
                       const Text(
-                        'For friends on different networks. Online games tell players apart by shirt colour only, '
-                        'so wear something bright.',
-                        style: TextStyle(color: Colors.white60, fontSize: 13),
+                        'For friends on different networks. Online matches tell players apart by shirt colour '
+                        'only, so wear something bright.',
+                        style: TextStyle(color: tacMuted, fontSize: 13.5),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
                       Row(
                         children: [
                           Expanded(
@@ -251,17 +292,16 @@ class _HomeScreenState extends State<HomeScreen> {
                               controller: _code,
                               maxLength: 4,
                               textCapitalization: TextCapitalization.characters,
-                              style: const TextStyle(letterSpacing: 6, fontWeight: FontWeight.w800, fontSize: 18),
+                              style: tekoStyle(28, spacing: 8),
                               decoration: const InputDecoration(labelText: 'Room code', counterText: ''),
                             ),
                           ),
                           const SizedBox(width: 12),
                           SizedBox(
-                            width: 120,
-                            child: NeonButton(
+                            width: 130,
+                            child: TacButton(
                               label: 'Join',
-                              height: 50,
-                              colors: const [neonViolet, neonPink],
+                              height: 52,
                               onPressed: _busy
                                   ? null
                                   : () {
@@ -273,7 +313,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      GhostButton(
+                      TacOutlineButton(
                         label: 'Host a new room',
                         icon: Icons.add_circle_outline,
                         onPressed: _busy
@@ -283,7 +323,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _go(host: true);
                               },
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
                       TextField(
                         controller: _server,
                         keyboardType: TextInputType.url,
@@ -313,13 +353,7 @@ class _HomeScreenState extends State<HomeScreen> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.health_and_safety_outlined, color: neonCyan),
-            SizedBox(width: 10),
-            Text('Play safe'),
-          ],
-        ),
+        title: Text('PLAY SAFE', style: tekoStyle(30, color: tacAmber, spacing: 2)),
         content: const Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -331,151 +365,205 @@ class _HomeScreenState extends State<HomeScreen> {
             _SafeLine(Icons.lock_outline, 'Your camera picture stays on your phone and is never uploaded.'),
           ],
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Got it'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('GOT IT'))],
       ),
     );
   }
 
-  Widget _brand(bool wide) {
+  Widget _topBar() {
+    return Row(
+      children: [
+        // Your callsign.
+        SizedBox(
+          width: 280,
+          child: TacPanel(
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+            child: Row(
+              children: [
+                ListenableBuilder(
+                  listenable: _name,
+                  builder: (context, _) => PlayerBadge(name: _name.text, edge: tacAmber, size: 38),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('CALLSIGN', style: labelStyle(size: 10)),
+                      TextField(
+                        controller: _name,
+                        maxLength: 20,
+                        textCapitalization: TextCapitalization.words,
+                        style: tekoStyle(22, spacing: 1.2),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          counterText: '',
+                          filled: false,
+                          hintText: 'TAP TO ENTER',
+                          contentPadding: EdgeInsets.only(top: 2),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.edit, size: 15, color: tacMuted),
+              ],
+            ),
+          ),
+        ),
+        const Spacer(),
+        _IconPlate(icon: Icons.health_and_safety_outlined, label: 'Safety', onTap: _openSafety),
+      ],
+    );
+  }
+
+  Widget _brand() {
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        LensTagMark(size: wide ? 92 : 72),
-        const SizedBox(height: 18),
-        Wordmark(size: wide ? 46 : 38),
+        const LensTagMark(size: 64),
         const SizedBox(height: 10),
-        Text(
-          'Team tag in the real world.\nYour phone is the blaster.',
-          textAlign: wide ? TextAlign.start : TextAlign.center,
-          style: const TextStyle(color: Colors.white70, fontSize: 15, height: 1.4),
-        ),
-        const SizedBox(height: 18),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          alignment: wide ? WrapAlignment.start : WrapAlignment.center,
-          children: const [
-            _Feature(Icons.wifi_tethering, 'Wi-Fi lobby, no code'),
-            _Feature(Icons.person_search_outlined, 'Knows who you hit'),
-            _Feature(Icons.radar, 'Enemy radar'),
+        const Wordmark(height: 54),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Container(width: 22, height: 2, color: tacAmber),
+            const SizedBox(width: 8),
+            Text('REAL-WORLD SQUAD TAG', style: labelStyle(color: tacText, size: 13)),
           ],
         ),
         const SizedBox(height: 14),
-        TextButton.icon(
-          onPressed: _openSafety,
-          icon: const Icon(Icons.health_and_safety_outlined, size: 18),
-          label: const Text('Play safe'),
-          style: TextButton.styleFrom(foregroundColor: Colors.white60, padding: EdgeInsets.zero),
+        const Text(
+          'Your phone is the blaster.\nTeam up, take cover, tag the other side.',
+          style: TextStyle(color: tacMuted, fontSize: 15, height: 1.35),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: const [
+            TacTag('4 guns', icon: Icons.local_fire_department_outlined, color: tacText),
+            TacTag('Headshots', icon: Icons.gps_fixed, color: tacText),
+            TacTag('Enemy radar', icon: Icons.radar, color: tacText),
+          ],
         ),
       ],
     );
   }
 
-  Widget _playPanel() {
+  Widget _modes() {
     final open = [for (final g in _games) g];
-    return GlassPanel(
-      glow: neonCyan,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SectionLabel('Your name'),
-          const SizedBox(height: 8),
-          ListenableBuilder(
-            listenable: _name,
-            builder: (context, _) => TextField(
-              controller: _name,
-              maxLength: 20,
-              textCapitalization: TextCapitalization.words,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-              decoration: InputDecoration(
-                hintText: 'What should others call you?',
-                counterText: '',
-                prefixIcon: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: PlayerAvatar(name: _name.text, size: 32, ring: neonCyan),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          NeonButton(label: 'Play on this Wi-Fi', icon: Icons.wifi, busy: _busy, onPressed: () => _wifi()),
-          const SizedBox(height: 8),
-          const Text(
-            'Everyone on the same Wi-Fi taps this and lands in one lobby.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white54, fontSize: 12.5),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: neonPink.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: neonPink.withValues(alpha: 0.4)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.error_outline, color: neonPink, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(_error!, style: const TextStyle(color: Colors.white, fontSize: 13)),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          SectionLabel(
-            'Games on this Wi-Fi',
-            trailing: open.isEmpty
-                ? const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      PulseDot(size: 6),
-                      Text('Looking', style: TextStyle(color: Colors.white38, fontSize: 11)),
-                    ],
-                  )
-                : Tag('${open.length} found'),
-          ),
-          const SizedBox(height: 8),
-          if (open.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                'None yet. Tap Play to host one, and friends here will see it.',
-                style: TextStyle(color: Colors.white38, fontSize: 13),
-              ),
-            ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionLabel(
+          'Select mode',
+          trailing: _mode == _Mode.wifi
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const BlinkDot(size: 6),
+                    Text(
+                      open.isEmpty ? 'SCANNING WI-FI' : '${open.length} GAME${open.length == 1 ? '' : 'S'} NEARBY',
+                      style: tekoStyle(15, color: tacAmber, spacing: 1.5),
+                    ),
+                  ],
+                )
+              : null,
+        ),
+        const SizedBox(height: 10),
+        _ModeCard(
+          icon: Icons.wifi_tethering,
+          title: 'Wi-Fi match',
+          subtitle: 'Phones on this Wi-Fi find each other. No code.',
+          on: _mode == _Mode.wifi,
+          onTap: () => setState(() => _mode = _Mode.wifi),
+        ),
+        const SizedBox(height: 6),
+        _ModeCard(
+          icon: Icons.public,
+          title: 'Online match',
+          subtitle: 'Friends anywhere, with a 4-letter room code.',
+          on: _mode == _Mode.online,
+          onTap: () => setState(() => _mode = _Mode.online),
+        ),
+        const SizedBox(height: 6),
+        _ModeCard(
+          icon: Icons.smart_toy_outlined,
+          title: 'Practice',
+          subtitle: 'Just you against bots. Test guns and aim.',
+          on: _mode == _Mode.practice,
+          onTap: () => setState(() => _mode = _Mode.practice),
+        ),
+        if (_mode == _Mode.wifi && open.isNotEmpty) ...[
+          const SizedBox(height: 10),
           for (final g in open)
             _GameTile(
               game: g,
               busy: _busy,
               onJoin: () => _wifi(join: g),
             ),
-          const SizedBox(height: 6),
+        ],
+        if (_mode == _Mode.wifi)
           Row(
             children: [
-              const Expanded(
-                child: Text('Join Wi-Fi games by myself', style: TextStyle(fontSize: 13.5, color: Colors.white70)),
+              Expanded(
+                child: Text(
+                  'Join Wi-Fi games by myself',
+                  style: TextStyle(color: tacMuted.withValues(alpha: 0.9), fontSize: 13.5),
+                ),
               ),
-              Switch(
-                value: _autoJoin,
-                onChanged: (v) async {
-                  setState(() => _autoJoin = v);
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setBool('autoJoinWifi', v);
-                },
+              Transform.scale(
+                scale: 0.8,
+                child: Switch(
+                  value: _autoJoin,
+                  onChanged: (v) async {
+                    setState(() => _autoJoin = v);
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setBool('autoJoinWifi', v);
+                  },
+                ),
               ),
             ],
           ),
+        if (_error != null) ...[
           const SizedBox(height: 6),
-          GhostButton(label: 'Play online', icon: Icons.public, onPressed: _busy ? null : _openOnline),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: ShapeDecoration(
+              color: tacAlert.withValues(alpha: 0.12),
+              shape: cutCorners(6, BorderSide(color: tacAlert.withValues(alpha: 0.6))),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.error_outline, color: tacAlert, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text(_error!, style: const TextStyle(fontSize: 13.5))),
+              ],
+            ),
+          ),
         ],
-      ),
+        const SizedBox(height: 8),
+        TacButton(
+          label: switch (_mode) {
+            _Mode.wifi => 'Start',
+            _Mode.online => 'Go online',
+            _Mode.practice => 'Start practice',
+          },
+          icon: Icons.play_arrow_rounded,
+          height: 54,
+          fontSize: 30,
+          busy: _busy,
+          onPressed: _start,
+        ),
+      ],
     );
   }
 
@@ -483,67 +571,131 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final wide = isWide(context);
     return Scaffold(
-      body: NeonBackground(
+      body: TacBackground(
         child: SafeArea(
-          child: wide
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 36),
-                  child: Row(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+            child: wide
+                ? Column(
                     children: [
+                      _topBar(),
                       Expanded(
-                        flex: 5,
-                        child: Center(child: SingleChildScrollView(child: _brand(true))),
-                      ),
-                      const SizedBox(width: 32),
-                      Expanded(
-                        flex: 6,
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 480),
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              child: _playPanel(),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: SingleChildScrollView(child: _brand()),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 24),
+                            SizedBox(
+                              width: 400,
+                              child: Center(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: _modes(),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
+                  )
+                : ListView(
+                    children: [_topBar(), const SizedBox(height: 20), _brand(), const SizedBox(height: 20), _modes()],
                   ),
-                )
-              : ListView(
-                  padding: EdgeInsets.symmetric(horizontal: wideGutter(context, 20), vertical: 24),
-                  children: [_brand(false), const SizedBox(height: 24), _playPanel()],
-                ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _Feature extends StatelessWidget {
-  const _Feature(this.icon, this.text);
+enum _Mode { wifi, online, practice }
+
+class _ModeCard extends StatelessWidget {
+  const _ModeCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.on,
+    required this.onTap,
+  });
   final IconData icon;
-  final String text;
+  final String title;
+  final String subtitle;
+  final bool on;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
+        decoration: ShapeDecoration(
+          color: on ? tacAmber.withValues(alpha: 0.13) : tacPanel.withValues(alpha: 0.9),
+          shape: cutCorners(10, BorderSide(color: on ? tacAmber : tacLine, width: on ? 1.6 : 1)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: ShapeDecoration(color: on ? tacAmber : tacPanelHi, shape: cutCorners(8)),
+              child: Icon(icon, color: on ? tacInk : tacMuted, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      title.toUpperCase(),
+                      style: tekoStyle(23, color: on ? tacText : const Color(0xFFC9CFCA), spacing: 1.5),
+                    ),
+                  ),
+                  Text(subtitle, style: const TextStyle(color: tacMuted, fontSize: 12.5)),
+                ],
+              ),
+            ),
+            if (on) const Icon(Icons.chevron_right, color: tacAmber),
+          ],
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: neonCyan),
-          const SizedBox(width: 6),
-          Text(
-            text,
-            style: const TextStyle(fontSize: 12.5, color: Colors.white70, fontWeight: FontWeight.w600),
+    );
+  }
+}
+
+class _IconPlate extends StatelessWidget {
+  const _IconPlate({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: tacPanel.withValues(alpha: 0.9),
+      shape: cutCorners(8, const BorderSide(color: tacLine)),
+      child: InkWell(
+        customBorder: cutCorners(8),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 14, 6),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: tacMuted),
+              const SizedBox(width: 6),
+              Text(label.toUpperCase(), style: tekoStyle(18, color: tacText, spacing: 1.5)),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -559,42 +711,36 @@ class _GameTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = game;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: (g.open ? neonCyan : Colors.white).withValues(alpha: g.open ? 0.35 : 0.1)),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+      decoration: ShapeDecoration(
+        color: tacInk.withValues(alpha: 0.7),
+        shape: cutCorners(8, BorderSide(color: g.open ? tacAmber.withValues(alpha: 0.6) : tacLine)),
       ),
       child: Row(
         children: [
-          PlayerAvatar(name: g.hostName, size: 36, ring: g.open ? neonCyan : null),
-          const SizedBox(width: 12),
+          PlayerBadge(name: g.hostName, size: 30, edge: g.open ? tacAmber : null),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text("${g.hostName}'s game", style: const TextStyle(fontWeight: FontWeight.w800)),
+                Text("${g.hostName}'s squad".toUpperCase(), style: tekoStyle(18, spacing: 1)),
                 Text(
                   '${g.players} ${g.players == 1 ? 'player' : 'players'} · '
                   '${g.open ? 'in the lobby' : 'round being played, join after it'}',
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  style: const TextStyle(color: tacMuted, fontSize: 12),
                 ),
               ],
             ),
           ),
           if (g.open)
-            FilledButton(
-              onPressed: busy ? null : onJoin,
-              style: FilledButton.styleFrom(
-                backgroundColor: neonCyan,
-                foregroundColor: inkDeep,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              child: const Text('Join', style: TextStyle(fontWeight: FontWeight.w800)),
+            SizedBox(
+              width: 82,
+              child: TacButton(label: 'Join', height: 36, fontSize: 20, onPressed: busy ? null : onJoin),
             )
           else
-            const Icon(Icons.timer_outlined, color: Colors.white38),
+            const Icon(Icons.timer_outlined, color: tacMuted),
         ],
       ),
     );
@@ -613,9 +759,9 @@ class _SafeLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 18, color: Colors.white60),
+          Icon(icon, size: 18, color: tacAmber),
           const SizedBox(width: 10),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 15))),
         ],
       ),
     );

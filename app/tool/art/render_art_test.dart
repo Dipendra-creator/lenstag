@@ -1,6 +1,7 @@
-// Draws the app's backdrop, logo and wordmark into PNGs in assets/ui/.
+// Draws the app's backdrop, emblem and wordmark into PNGs in assets/ui/.
 // The app shows these pictures instead of drawing the effects live, which is
 // lighter on phones and avoids a graphics crash seen on Android emulators.
+// All of it is our own art: a made-up terrain map, a grid and a hex crest.
 //
 // Run from app/:  flutter test tool/art/render_art_test.dart --update-goldens
 
@@ -11,20 +12,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-const neonCyan = Color(0xFF22E4FF);
-const neonPink = Color(0xFFFF3D9A);
-const inkDeep = Color(0xFF060914);
-const inkMid = Color(0xFF0C1230);
-const neonViolet = Color(0xFF8B5CFF);
+const amber = Color(0xFFFFB21E);
+const ink = Color(0xFF0A0D0C);
+const olive = Color(0xFF7E8F4E);
 
 Future<void> loadFonts() async {
-  final dir =
-      '${Platform.environment['FLUTTER_ROOT'] ?? '/home/claude/sdk/flutter'}/bin/cache/artifacts/material_fonts';
-  final roboto = FontLoader('Roboto');
-  for (final f in ['Regular', 'Bold', 'Black']) {
-    roboto.addFont(Future.value(ByteData.sublistView(File('$dir/Roboto-$f.ttf').readAsBytesSync())));
-  }
-  await roboto.load();
+  final teko = FontLoader('Teko')
+    ..addFont(Future.value(ByteData.sublistView(File('assets/fonts/Teko-Variable.ttf').readAsBytesSync())));
+  await teko.load();
+  final raj = FontLoader('Rajdhani')
+    ..addFont(Future.value(ByteData.sublistView(File('assets/fonts/Rajdhani-Bold.ttf').readAsBytesSync())));
+  await raj.load();
 }
 
 Future<void> render(WidgetTester tester, String name, Size logical, Widget child, {double ratio = 2}) async {
@@ -33,43 +31,48 @@ Future<void> render(WidgetTester tester, String name, Size logical, Widget child
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
-      child: Center(
-        child: RepaintBoundary(
-          child: SizedBox.fromSize(size: logical, child: child),
-        ),
-      ),
+      child: Center(child: RepaintBoundary(child: SizedBox.fromSize(size: logical, child: child))),
     ),
   );
   await expectLater(find.byType(RepaintBoundary).first, matchesGoldenFile('../../assets/ui/$name.png'));
 }
 
+TextStyle teko(double size, Color color, {double weight = 600, double spacing = 0}) => TextStyle(
+  fontFamily: 'Teko',
+  fontSize: size,
+  color: color,
+  height: 1,
+  letterSpacing: spacing,
+  fontVariations: [FontVariation.weight(weight)],
+);
+
 void main() {
+  setUpAll(loadFonts);
+
   testWidgets('backdrop', (tester) async {
-    await render(tester, 'backdrop', const Size(960, 432), CustomPaint(painter: _BackdropPainter(0.12)));
+    await render(tester, 'backdrop', const Size(960, 432), CustomPaint(painter: _TerrainPainter()));
   });
+
   testWidgets('mark', (tester) async {
-    await render(tester, 'mark', const Size(128, 128), CustomPaint(painter: _MarkPainter(0.08)), ratio: 3);
+    await render(tester, 'mark', const Size(128, 128), CustomPaint(painter: _CrestPainter()), ratio: 3);
   });
+
   testWidgets('wordmark', (tester) async {
-    await loadFonts();
-    const style = TextStyle(
-      fontFamily: 'Roboto',
-      fontSize: 60,
-      fontWeight: FontWeight.w900,
-      letterSpacing: 3.6,
-      height: 1,
-    );
     await render(
       tester,
       'wordmark',
-      const Size(300, 64),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      const Size(300, 74),
+      Stack(
         children: [
-          Text('LENS', style: style.copyWith(color: const Color(0xFFFFFFFF))),
-          ShaderMask(
-            shaderCallback: (b) => const LinearGradient(colors: [neonCyan, neonPink]).createShader(b),
-            child: Text('TAG', style: style.copyWith(color: const Color(0xFFFFFFFF))),
+          Positioned(
+            left: 0,
+            top: 0,
+            child: Row(
+              children: [
+                Text('LENS', style: teko(72, const Color(0xFFF2F2EE), spacing: 3)),
+                Text('TAG', style: teko(72, amber, spacing: 3)),
+              ],
+            ),
           ),
         ],
       ),
@@ -78,10 +81,9 @@ void main() {
   });
 }
 
-class _BackdropPainter extends CustomPainter {
-  _BackdropPainter(this.t);
-  final double t;
-
+/// A made-up topographic map: wobbly contour rings round a few hills, a
+/// faint grid with map references, and darker edges.
+class _TerrainPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -91,128 +93,153 @@ class _BackdropPainter extends CustomPainter {
         ..shader = const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [inkDeep, inkMid, inkDeep],
+          colors: [Color(0xFF151B18), Color(0xFF0C100F), Color(0xFF111512)],
         ).createShader(rect),
     );
-    final a = t * 2 * math.pi;
-    void glow(Offset c, double r, Color color) {
-      canvas.drawCircle(
-        c,
-        r,
-        Paint()
-          ..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)])
-              .createShader(Rect.fromCircle(center: c, radius: r)),
-      );
-    }
 
-    final s = size.shortestSide;
-    glow(
-      Offset(size.width * (0.18 + 0.05 * math.cos(a)), size.height * (0.2 + 0.06 * math.sin(a))),
-      s * 0.75,
-      neonCyan.withValues(alpha: 0.16),
-    );
-    glow(
-      Offset(size.width * (0.85 + 0.04 * math.sin(a)), size.height * (0.85 + 0.05 * math.cos(a))),
-      s * 0.8,
-      neonPink.withValues(alpha: 0.14),
-    );
-    glow(
-      Offset(size.width * 0.55, size.height * (0.05 + 0.04 * math.sin(a * 2))),
-      s * 0.5,
-      neonViolet.withValues(alpha: 0.10),
-    );
-
-    // A faint grid, fading towards the top.
+    // Grid with references.
     final grid = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment.topCenter,
-        colors: [Colors.white.withValues(alpha: 0.06), Colors.white.withValues(alpha: 0)],
-      ).createShader(rect)
+      ..color = const Color(0x14FFFFFF)
       ..strokeWidth = 1;
-    const gap = 36.0;
-    final shift = (t * gap * 4) % gap;
-    for (var x = -gap + shift; x < size.width; x += gap) {
+    const step = 80.0;
+    for (var x = step; x < size.width; x += step) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
     }
-    for (var y = shift; y < size.height; y += gap) {
+    for (var y = step; y < size.height; y += step) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
+    final tp = TextPainter(textDirection: TextDirection.ltr);
+    for (var i = 0; i * step < size.width; i++) {
+      for (var j = 0; j * step < size.height; j++) {
+        if ((i + j) % 3 != 0) continue;
+        tp.text = TextSpan(
+          text: '${String.fromCharCode(65 + i)}${j + 1}',
+          style: teko(11, const Color(0x33FFFFFF), weight: 400, spacing: 1),
+        );
+        tp.layout();
+        tp.paint(canvas, Offset(i * step + 4, j * step + 3));
+      }
+    }
+
+    // Contour rings round some hills.
+    final rnd = math.Random(7);
+    final hills = [
+      (const Offset(180, 300), 210.0),
+      (const Offset(560, 120), 170.0),
+      (const Offset(860, 360), 190.0),
+      (const Offset(420, 420), 120.0),
+    ];
+    for (final (c, maxR) in hills) {
+      final phases = List.generate(4, (_) => rnd.nextDouble() * math.pi * 2);
+      for (var r = 14.0; r < maxR; r += 13) {
+        final path = Path();
+        for (var k = 0; k <= 120; k++) {
+          final a = k / 120 * math.pi * 2;
+          final wob = 1 +
+              0.16 * math.sin(2 * a + phases[0]) +
+              0.09 * math.sin(3 * a + phases[1] + r / 40) +
+              0.05 * math.sin(5 * a + phases[2]);
+          final p = c + Offset(math.cos(a), math.sin(a) * 0.8) * (r * wob);
+          k == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+        }
+        final major = ((r - 14) / 13).round() % 4 == 0;
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = major ? 1.3 : 0.8
+            ..color = olive.withValues(alpha: major ? 0.22 : 0.12),
+        );
+      }
+    }
+
+    // A faint range ring on the right.
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = amber.withValues(alpha: 0.08);
+    const rc = Offset(720, 230);
+    for (final r in [60.0, 120.0, 180.0]) {
+      canvas.drawCircle(rc, r, ring);
+    }
+    canvas.drawLine(rc - const Offset(200, 0), rc + const Offset(200, 0), ring);
+    canvas.drawLine(rc - const Offset(0, 200), rc + const Offset(0, 200), ring);
+
+    // Darker edges.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const RadialGradient(
+          radius: 0.95,
+          colors: [Color(0x00000000), Color(0xC0000000)],
+          stops: [0.55, 1],
+        ).createShader(rect),
+    );
   }
 
   @override
-  bool shouldRepaint(_BackdropPainter old) => old.t != t;
+  bool shouldRepaint(_TerrainPainter old) => false;
 }
 
-class _MarkPainter extends CustomPainter {
-  _MarkPainter(this.t);
-  final double t;
-
+/// The LensTag crest: a hexagon with an amber edge, a reticle and a lens.
+class _CrestPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
-    final r = size.shortestSide / 2;
-    final sweep = SweepGradient(
-      colors: const [neonCyan, neonViolet, neonPink, neonCyan],
-      transform: GradientRotation(t * 2 * math.pi),
-    ).createShader(Rect.fromCircle(center: c, radius: r));
-
-    // Soft glow behind.
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(colors: [neonCyan.withValues(alpha: 0.25), neonCyan.withValues(alpha: 0)])
-            .createShader(Rect.fromCircle(center: c, radius: r)),
-    );
-
-    // Outer ring in segments, turning.
-    final outer = Paint()
-      ..shader = sweep
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = r * 0.07
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 4; i++) {
-      final start = t * 2 * math.pi + i * math.pi / 2 + 0.18;
-      canvas.drawArc(Rect.fromCircle(center: c, radius: r * 0.86), start, math.pi / 2 - 0.36, false, outer);
+    final r = size.shortestSide / 2 - 4;
+    Path hex(double rad) {
+      final p = Path();
+      for (var i = 0; i < 6; i++) {
+        final a = math.pi / 6 + i * math.pi / 3;
+        final pt = c + Offset(math.cos(a), math.sin(a)) * rad;
+        i == 0 ? p.moveTo(pt.dx, pt.dy) : p.lineTo(pt.dx, pt.dy);
+      }
+      return p..close();
     }
 
-    // Inner lens.
-    canvas.drawCircle(
-      c,
-      r * 0.52,
+    canvas.drawPath(
+      hex(r),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF2A322E), Color(0xFF121614)],
+        ).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
+    canvas.drawPath(
+      hex(r),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = r * 0.05
-        ..color = Colors.white.withValues(alpha: 0.9),
+        ..strokeWidth = r * 0.07
+        ..color = amber,
     );
-    canvas.drawCircle(
-      c,
-      r * 0.36,
+    canvas.drawPath(
+      hex(r * 0.84),
       Paint()
-        ..shader = const RadialGradient(colors: [Color(0xFF2A3A7A), inkDeep])
-            .createShader(Rect.fromCircle(center: c, radius: r * 0.36)),
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = amber.withValues(alpha: 0.35),
     );
-
-    // Crosshair ticks.
-    final tick = Paint()
-      ..color = neonCyan
+    final line = Paint()
+      ..color = const Color(0xFFF2F2EE)
       ..strokeWidth = r * 0.06
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 4; i++) {
-      final ang = i * math.pi / 2;
-      final d = Offset(math.cos(ang), math.sin(ang));
-      canvas.drawLine(c + d * (r * 0.62), c + d * (r * 0.74), tick);
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.square;
+    canvas.drawCircle(c, r * 0.42, line);
+    for (final d in const [Offset(1, 0), Offset(-1, 0), Offset(0, 1), Offset(0, -1)]) {
+      canvas.drawLine(c + d * (r * 0.2), c + d * (r * 0.34), line);
+      canvas.drawLine(c + d * (r * 0.5), c + d * (r * 0.66), line);
     }
-
-    // Pulsing centre dot.
-    final pulse = 0.5 + 0.5 * math.sin(t * 2 * math.pi * 3);
-    canvas.drawCircle(c, r * (0.08 + 0.03 * pulse), Paint()..color = neonPink);
-    canvas.drawCircle(c, r * (0.16 + 0.06 * pulse), Paint()..color = neonPink.withValues(alpha: 0.25 * (1 - pulse)));
-    // Lens glint.
-    canvas.drawCircle(c + Offset(-r * 0.14, -r * 0.14), r * 0.06, Paint()..color = Colors.white.withValues(alpha: 0.7));
+    canvas.drawCircle(c, r * 0.07, Paint()..color = amber);
+    // Corner ticks at the top, like a sight.
+    final tick = Paint()
+      ..color = amber
+      ..strokeWidth = r * 0.05;
+    for (final s in [-1.0, 1.0]) {
+      canvas.drawLine(c + Offset(s * r * 0.18, -r * 0.78), c + Offset(s * r * 0.32, -r * 0.78), tick);
+    }
   }
 
   @override
-  bool shouldRepaint(_MarkPainter old) => old.t != t;
+  bool shouldRepaint(_CrestPainter old) => false;
 }

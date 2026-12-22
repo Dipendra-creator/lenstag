@@ -7,7 +7,7 @@ import '../vision/color_math.dart';
 import '../vision/target_scanner.dart';
 import '../widgets/camera_fill.dart';
 import '../widgets/color_swatch.dart';
-import '../widgets/neon.dart';
+import '../widgets/tac.dart';
 
 /// "Scan me": one quick step before the round. The selfie camera looks at
 /// you for a moment and learns your shirt colour and, in Wi-Fi games, how you
@@ -146,7 +146,7 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
           ),
           if (_scanner.error != null)
             Center(
-              child: Text(_scanner.error!, style: const TextStyle(color: neonPink)),
+              child: Text(_scanner.error!, style: const TextStyle(color: tacAlert)),
             ),
           SafeArea(
             child: Padding(
@@ -173,9 +173,9 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
                     alignment: Alignment.bottomCenter,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 460),
-                      child: GlassPanel(
+                      child: TacPanel(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                        glow: _done ? const Color(0xFF3DFFA0) : (_problem != null ? neonPink : neonCyan),
+                        accent: _done ? const Color(0xFF3DFFA0) : (_problem != null ? tacAlert : tacAmber),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -189,7 +189,7 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
                                     style: TextStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 15,
-                                      color: _problem != null ? neonPink : Colors.white,
+                                      color: _problem != null ? tacAlert : Colors.white,
                                     ),
                                   ),
                                 ),
@@ -206,7 +206,7 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
                                 value: progress,
                                 minHeight: 6,
                                 backgroundColor: Colors.white12,
-                                color: _done ? const Color(0xFF3DFFA0) : neonCyan,
+                                color: _done ? const Color(0xFF3DFFA0) : tacAmber,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -254,15 +254,15 @@ class _CameraToggle extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(color: on ? neonCyan : Colors.transparent, borderRadius: BorderRadius.circular(20)),
+          decoration: BoxDecoration(color: on ? tacAmber : Colors.transparent, borderRadius: BorderRadius.circular(20)),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: on ? inkDeep : Colors.white70),
+              Icon(icon, size: 16, color: on ? tacInk : Colors.white70),
               const SizedBox(width: 6),
               Text(
                 label,
-                style: TextStyle(fontWeight: FontWeight.w800, color: on ? inkDeep : Colors.white70),
+                style: TextStyle(fontWeight: FontWeight.w800, color: on ? tacInk : Colors.white70),
               ),
             ],
           ),
@@ -298,7 +298,7 @@ class _GuidePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final color = done ? const Color(0xFF3DFFA0) : (active ? neonCyan : Colors.white60);
+    final color = done ? const Color(0xFF3DFFA0) : (active ? tacAmber : Colors.white60);
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke

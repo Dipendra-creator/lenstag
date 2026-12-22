@@ -11,6 +11,9 @@ import '../net/game_client.dart';
 import '../net/models.dart';
 import '../net/radar.dart';
 import '../net/radar_ble.dart';
+import '../local/practice.dart';
+import '../widgets/practice_field.dart';
+import '../widgets/tac.dart';
 import '../vision/aim.dart';
 import '../vision/appearance.dart';
 import '../vision/target_scanner.dart';
@@ -21,8 +24,15 @@ import '../widgets/gun_view.dart';
 /// The round itself, in landscape: camera, centre ring, the gun in hand, gun
 /// slots on the left, ammo, reload and the trigger on the right.
 class GameView extends StatefulWidget {
-  const GameView({super.key, required this.client, this.scanner, this.backdrop});
+  const GameView({super.key, required this.client, this.practice, this.scanner, this.backdrop, this.look});
   final GameClient client;
+
+  /// Set when playing against bots on this phone.
+  final PracticeSession? practice;
+
+  /// For previews and tests of practice: where the phone points.
+  @visibleForTesting
+  final LookTracker? look;
 
   /// For previews and tests: a scanner that needs no camera, and a picture
   /// to show in place of the camera.
@@ -47,8 +57,11 @@ class _FeedLine {
 class _GameViewState extends State<GameView> {
   late final TargetScanner _scanner = widget.scanner ?? TargetScanner();
 
-  /// "Enemy nearby", from Bluetooth. Off in previews and tests.
+  /// "Enemy nearby", from Bluetooth. Off in previews, tests and practice.
   EnemyRadar? _radar;
+
+  /// Where the phone points, in practice.
+  LookTracker? _look;
   final _sfx = Sfx();
   final _gun = GunController();
   StreamSubscription<GameEvent>? _events;
@@ -83,8 +96,12 @@ class _GameViewState extends State<GameView> {
     super.initState();
     _scanner.addListener(_refresh);
     _scanner.start();
+    if (widget.practice != null) {
+      _look = widget.look ?? (LookTracker()..start());
+      _look!.addListener(_refresh);
+    }
     final room = client.room, myId = client.playerId;
-    if (widget.scanner == null && room != null && myId != null) {
+    if (widget.practice == null && widget.scanner == null && room != null && myId != null) {
       _radar = EnemyRadar(roomCode: room.code, myId: myId)..addListener(_refresh);
       _radar!.start();
     }
@@ -185,6 +202,8 @@ class _GameViewState extends State<GameView> {
   /// with a real person (chest or head) steadily under the ring, recognised
   /// by how they look (Wi-Fi games) and the colour of their chest.
   ({PlayerState player, double confidence, bool head})? _currentTarget() {
+    final practice = widget.practice;
+    if (practice != null) return _practiceTarget(practice);
     final room = client.room;
     final me = client.me;
     final r = _scanner.reading;
@@ -207,6 +226,34 @@ class _GameViewState extends State<GameView> {
     final confidence = hitConfidence(pose: r.poseConfidence, color: match.score);
     if (confidence < room.minConfidence) return null;
     return (player: target, confidence: confidence, head: r.part == AimPart.head);
+  }
+
+  /// In practice: the bot under the crosshair, if any.
+  ({PlayerState player, double confidence, bool head})? _practiceTarget(PracticeSession practice) {
+    final room = client.room, me = client.me, look = _look;
+    if (room == null || me == null || look == null) return null;
+    final size = MediaQuery.sizeOf(context);
+    final frozen = {
+      for (final p in room.players)
+        if (p.frozen) p.id,
+    };
+    final aimed = botUnderCrosshair(
+      placeBots(
+        practice.bots,
+        t: practice.t,
+        pace: practice.difficulty.pace,
+        yaw: look.yaw,
+        pitch: look.pitch,
+        size: size,
+        zoom: _scanner.zoom,
+      ),
+      size,
+      skip: frozen,
+    );
+    if (aimed == null) return null;
+    final target = room.player(aimed.bot.id);
+    if (target == null || target.team == me.team) return null;
+    return (player: target, confidence: 0.95, head: aimed.head);
   }
 
   // ---- Trigger ----
@@ -291,6 +338,8 @@ class _GameViewState extends State<GameView> {
     _scanner.dispose();
     _radar?.removeListener(_refresh);
     _radar?.dispose();
+    _look?.removeListener(_refresh);
+    if (widget.look == null) _look?.dispose();
     _sfx.dispose();
     _gun.dispose();
     super.dispose();
@@ -318,6 +367,26 @@ class _GameViewState extends State<GameView> {
         fit: StackFit.expand,
         children: [
           widget.backdrop ?? CameraFill(controller: _scanner.controller),
+          if (widget.practice != null && _look != null) ...[
+            // Drag anywhere to look around (on top of turning the phone).
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanUpdate: (d) => _look!.drag(d.delta, MediaQuery.sizeOf(context).width / fieldOfView * _scanner.zoom),
+            ),
+            IgnorePointer(
+              child: PracticeField(
+                session: widget.practice!,
+                look: _look!,
+                zoom: _scanner.zoom,
+                frozenIds: {
+                  for (final p in room.players)
+                    if (p.frozen) p.id,
+                },
+                shields: {for (final p in room.players) p.id: p.shield},
+                shieldMax: room.shieldMax,
+              ),
+            ),
+          ],
           // Red glow at the edges when you're hit.
           if (hurtAge < 600)
             IgnorePointer(
@@ -366,19 +435,19 @@ class _GameViewState extends State<GameView> {
               child: Align(
                 alignment: const Alignment(0, 0.32),
                 child: _Pill(
+                  edge: target.head ? headRed : teamColor(target.player.team),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ColorDot(color: target.player.color, size: 14),
-                      const SizedBox(width: 6),
-                      Text(target.player.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      if (target.head) ...[
-                        const SizedBox(width: 8),
-                        const Text(
-                          'HEAD',
-                          style: TextStyle(color: headRed, fontWeight: FontWeight.w900, fontSize: 12),
-                        ),
+                      if (target.player.color != null) ...[
+                        ColorDot(color: target.player.color, size: 12),
+                        const SizedBox(width: 6),
                       ],
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(target.player.name.toUpperCase(), style: tekoStyle(20, spacing: 1.2)),
+                      ),
+                      if (target.head) ...[const SizedBox(width: 8), const TacTag('Head', color: headRed, solid: true)],
                     ],
                   ),
                 ),
@@ -398,7 +467,10 @@ class _GameViewState extends State<GameView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _ShieldBar(me: me, max: room.shieldMax),
-                          if (_radar?.available ?? false) ...[
+                          if (widget.practice != null) ...[
+                            const SizedBox(height: 6),
+                            RadarChip(heat: widget.practice!.heat, practice: true),
+                          ] else if (_radar?.available ?? false) ...[
                             const SizedBox(height: 6),
                             RadarChip(
                               heat: _radar!.heatFor([
@@ -413,31 +485,7 @@ class _GameViewState extends State<GameView> {
                   // Top middle: score and clock.
                   Align(
                     alignment: Alignment.topCenter,
-                    child: _Pill(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '${room.scoreRed}',
-                            style: const TextStyle(color: teamRed, fontWeight: FontWeight.w900, fontSize: 18),
-                          ),
-                          const SizedBox(width: 12),
-                          Text(
-                            '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Text(
-                            '${room.scoreBlue}',
-                            style: const TextStyle(color: teamBlue, fontWeight: FontWeight.w900, fontSize: 18),
-                          ),
-                        ],
-                      ),
-                    ),
+                    child: _ScorePlate(red: room.scoreRed, blue: room.scoreBlue, secs: secs, myTeam: me?.team),
                   ),
                   // Top right: who froze whom.
                   Align(
@@ -485,25 +533,34 @@ class _GameViewState extends State<GameView> {
             IgnorePointer(
               child: Align(
                 alignment: const Alignment(0, -0.55),
-                child: Text(
-                  _banner,
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, shadows: [Shadow(blurRadius: 10)]),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
+                  decoration: ShapeDecoration(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    shape: cutCorners(8, const BorderSide(color: tacAmber)),
+                  ),
+                  child: Text(_banner.toUpperCase(), style: tekoStyle(28, color: tacAmber, spacing: 2)),
                 ),
               ),
             ),
           if (_scanner.error != null)
             Center(
-              child: Text(_scanner.error!, style: const TextStyle(color: neonPink)),
+              child: Text(_scanner.error!, style: const TextStyle(color: tacAlert)),
             ),
           if (frozen)
             IgnorePointer(
               child: ColoredBox(
-                color: const Color(0x7722E4FF),
+                color: const Color(0x6640B8E8),
                 child: Center(
-                  child: Text(
-                    'FROZEN\n${(me!.frozenMs / 1000).ceil()}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, height: 1.1),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('FROZEN', style: tekoStyle(64, spacing: 6)),
+                      Text(
+                        'BACK IN ${(me!.frozenMs / 1000).ceil()}',
+                        style: tekoStyle(30, color: const Color(0xFFDFF7FF), spacing: 3),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -511,7 +568,10 @@ class _GameViewState extends State<GameView> {
           if (!client.connected)
             const Align(
               alignment: Alignment(0, -0.75),
-              child: Text('Reconnecting...', style: TextStyle(color: neonPink, fontSize: 18)),
+              child: Text(
+                'Reconnecting...',
+                style: TextStyle(color: tacAlert, fontSize: 18, fontWeight: FontWeight.w700),
+              ),
             ),
         ],
       ),
@@ -643,19 +703,64 @@ class _HitMarkerPainter extends CustomPainter {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill({required this.child});
+  const _Pill({required this.child, this.edge});
   final Widget child;
+  final Color? edge;
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-    decoration: BoxDecoration(
-      color: const Color(0xAA0B0F1A),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: Colors.white12),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+    decoration: ShapeDecoration(
+      color: const Color(0xB00A0D0C),
+      shape: cutCorners(7, BorderSide(color: (edge ?? Colors.white).withValues(alpha: edge == null ? 0.14 : 0.8))),
     ),
     child: child,
   );
+}
+
+/// Top middle: red score, clock, blue score, in a cut-corner plate.
+class _ScorePlate extends StatelessWidget {
+  const _ScorePlate({required this.red, required this.blue, required this.secs, this.myTeam});
+  final int red;
+  final int blue;
+  final int secs;
+  final String? myTeam;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget side(int score, String team) => Container(
+      width: 52,
+      height: 38,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.only(top: 4),
+      decoration: ShapeDecoration(
+        color: teamColor(team).withValues(alpha: 0.85),
+        shape: cutCorners(7, myTeam == team ? const BorderSide(color: Colors.white, width: 1.5) : BorderSide.none),
+      ),
+      child: Text('$score', style: tekoStyle(30, color: Colors.white)),
+    );
+    final low = secs <= 30;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        side(red, 'red'),
+        Container(
+          height: 38,
+          padding: const EdgeInsets.fromLTRB(14, 5, 14, 0),
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: ShapeDecoration(
+            color: const Color(0xC00A0D0C),
+            shape: cutCorners(7, const BorderSide(color: tacLine)),
+          ),
+          child: Text(
+            '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+            style: tekoStyle(30, color: low ? tacAlert : tacText, spacing: 2),
+          ),
+        ),
+        side(blue, 'blue'),
+      ],
+    );
+  }
 }
 
 class _ShieldBar extends StatelessWidget {
@@ -667,37 +772,36 @@ class _ShieldBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final share = (me.shield / max).clamp(0.0, 1.0);
     final color = share > 0.5
-        ? teamColor(me.team)
+        ? tacText
         : share > 0.25
-        ? const Color(0xFFFFB340)
-        : teamRed;
+        ? tacAmber
+        : tacAlert;
     return _Pill(
       child: SizedBox(
-        width: 170,
+        width: 190,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                Container(width: 4, height: 16, color: teamColor(me.team)),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    me.name,
+                    me.name.toUpperCase(),
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    style: tekoStyle(18, spacing: 1.2),
                   ),
                 ),
-                Text(
-                  '${me.shield}',
-                  style: TextStyle(color: color, fontWeight: FontWeight.w900),
-                ),
+                const Icon(Icons.shield_outlined, size: 14, color: tacMuted),
+                const SizedBox(width: 3),
+                Text('${me.shield}', style: tekoStyle(22, color: color)),
               ],
             ),
-            const SizedBox(height: 4),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(value: share, minHeight: 8, color: color, backgroundColor: Colors.white12),
-            ),
+            const SizedBox(height: 3),
+            SegmentBar(value: share, segments: 10, color: color, height: 7),
           ],
         ),
       ),
@@ -723,19 +827,18 @@ class _KillFeed extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    l.shooter?.name ?? '?',
-                    style: TextStyle(
-                      color: teamColor(l.shooter?.team ?? ''),
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
+                    (l.shooter?.name ?? '?').toUpperCase(),
+                    style: tekoStyle(17, color: teamColor(l.shooter?.team ?? ''), spacing: 0.8),
                   ),
-                  Text('  ${l.weapon}  ', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(l.weapon.toUpperCase(), style: tekoStyle(14, color: tacMuted, spacing: 1)),
+                  ),
                   if (l.headshot) const Icon(Icons.gps_fixed, size: 13, color: headRed),
-                  if (l.headshot) const SizedBox(width: 4),
+                  if (l.headshot) const SizedBox(width: 6),
                   Text(
-                    l.target?.name ?? '?',
-                    style: TextStyle(color: teamColor(l.target?.team ?? ''), fontWeight: FontWeight.w700, fontSize: 12),
+                    (l.target?.name ?? '?').toUpperCase(),
+                    style: tekoStyle(17, color: teamColor(l.target?.team ?? ''), spacing: 0.8),
                   ),
                 ],
               ),
@@ -759,54 +862,69 @@ class _GunSlots extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final w in weapons)
+        for (var i = 0; i < weapons.length; i++)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: GestureDetector(
-              onTap: () => onPick(w),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                width: 104,
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 3),
-                decoration: BoxDecoration(
-                  color: selected == w.id ? w.look.accent.withValues(alpha: 0.22) : const Color(0xAA0B0F1A),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: selected == w.id ? w.look.accent : Colors.white12,
-                    width: selected == w.id ? 2 : 1,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      height: 22,
-                      child: Image.asset(w.look.asset, fit: BoxFit.contain, alignment: Alignment.centerLeft),
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            w.name.split(' ').first.toUpperCase(),
-                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1),
-                          ),
-                        ),
-                        Text(
-                          '${me.mags[w.id] ?? 0}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: (me.mags[w.id] ?? 0) == 0 ? teamRed : Colors.white70,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+              onTap: () => onPick(weapons[i]),
+              child: _GunCard(weapon: weapons[i], index: i, me: me, on: selected == weapons[i].id),
             ),
           ),
       ],
+    );
+  }
+}
+
+class _GunCard extends StatelessWidget {
+  const _GunCard({required this.weapon, required this.index, required this.me, required this.on});
+  final WeaponSpec weapon;
+  final int index;
+  final PlayerState me;
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = weapon;
+    final rounds = me.mags[w.id] ?? 0;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      width: 112,
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 2),
+      decoration: ShapeDecoration(
+        color: on ? tacAmber.withValues(alpha: 0.20) : const Color(0xB00A0D0C),
+        shape: cutCorners(
+          7,
+          BorderSide(color: on ? tacAmber : Colors.white.withValues(alpha: 0.14), width: on ? 1.6 : 1),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('${index + 1}', style: tekoStyle(14, color: on ? tacAmber : tacMuted)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: SizedBox(
+                  height: 20,
+                  child: Image.asset(w.look.asset, fit: BoxFit.contain, alignment: Alignment.centerLeft),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  w.name.split(' ').first.toUpperCase(),
+                  style: tekoStyle(15, color: on ? tacText : tacMuted, spacing: 1),
+                ),
+              ),
+              Text('$rounds', style: tekoStyle(16, color: rounds == 0 ? tacAlert : tacText)),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -843,7 +961,7 @@ class _TriggerPad extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final busy = frozen || reloading || switching;
-    final accent = gun.look.accent;
+    final low = mag <= gun.magSize ~/ 4;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -853,31 +971,21 @@ class _TriggerPad extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                '${gun.name}  ·  ${gun.caliber}${gun.auto ? '  ·  AUTO' : ''}',
-                style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1),
+                '${gun.name}  ·  ${gun.caliber}${gun.auto ? '  ·  AUTO' : ''}'.toUpperCase(),
+                style: tekoStyle(14, color: tacAmber, spacing: 1.2),
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    reloading ? '--' : '$mag',
-                    style: TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w900,
-                      color: mag <= gun.magSize ~/ 4 ? const Color(0xFFFFB340) : Colors.white,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  Text(
-                    ' / $spare',
-                    style: const TextStyle(fontSize: 15, color: Colors.white60, fontWeight: FontWeight.w700),
+                  Text(reloading ? '--' : '$mag', style: tekoStyle(42, color: low ? tacAlert : tacText)),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5, left: 4),
+                    child: Text('/ $spare', style: tekoStyle(20, color: tacMuted)),
                   ),
                 ],
               ),
-              if (reloading)
-                const Text('RELOADING', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 2)),
+              if (reloading) Text('RELOADING', style: tekoStyle(15, color: tacAmber, spacing: 3)),
             ],
           ),
         ),
@@ -891,17 +999,14 @@ class _TriggerPad extends StatelessWidget {
               children: [
                 _RoundButton(
                   size: 62,
-                  color: aiming ? accent : Colors.white,
+                  color: aiming ? tacAmber : Colors.white,
                   filled: aiming,
                   onTap: busy ? null : onScope,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(aiming ? Icons.zoom_out : Icons.center_focus_strong, size: 24),
-                      Text(
-                        aiming ? 'OUT' : 'SCOPE',
-                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1),
-                      ),
+                      Icon(aiming ? Icons.zoom_out : Icons.center_focus_strong, size: 22),
+                      Text(aiming ? 'OUT' : 'SCOPE', style: tekoStyle(13, spacing: 1)),
                     ],
                   ),
                 ),
@@ -920,29 +1025,33 @@ class _TriggerPad extends StatelessWidget {
               onPointerUp: (_) => onUp(),
               onPointerCancel: (_) => onUp(),
               child: Container(
-                width: 104,
-                height: 104,
+                width: 108,
+                height: 108,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      (busy ? Colors.white24 : accent).withValues(alpha: 0.55),
-                      (busy ? Colors.white10 : accent).withValues(alpha: 0.18),
-                    ],
-                  ),
-                  border: Border.all(color: busy ? Colors.white24 : accent, width: 3),
-                  boxShadow: busy ? null : [BoxShadow(color: accent.withValues(alpha: 0.4), blurRadius: 18)],
+                  color: (busy ? Colors.white24 : tacAmber).withValues(alpha: busy ? 0.15 : 0.28),
+                  border: Border.all(color: busy ? Colors.white24 : tacAmber, width: 3),
                 ),
-                child: Center(
-                  child: Text(
-                    frozen
-                        ? 'FROZEN'
-                        : switching
-                        ? '...'
-                        : reloading
-                        ? 'WAIT'
-                        : 'FIRE',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 2),
+                child: Container(
+                  margin: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: (busy ? Colors.white24 : tacAmber).withValues(alpha: 0.6), width: 1.5),
+                  ),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        frozen
+                            ? 'FROZEN'
+                            : switching
+                            ? '...'
+                            : reloading
+                            ? 'WAIT'
+                            : 'FIRE',
+                        style: tekoStyle(28, spacing: 3),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -972,7 +1081,7 @@ class _RoundButton extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: filled ? color.withValues(alpha: 0.3) : const Color(0xAA0B0F1A),
+          color: filled ? color.withValues(alpha: 0.3) : const Color(0xB00A0D0C),
           border: Border.all(color: color.withValues(alpha: filled ? 1 : 0.5), width: 2),
         ),
         child: Center(child: child),
@@ -981,48 +1090,47 @@ class _RoundButton extends StatelessWidget {
   );
 }
 
-/// "Enemy nearby" as hot or cold. It is only a rough guess from Bluetooth
-/// signal strength, so it never shows a distance or a direction.
+/// "Enemy nearby" as hot or cold. In a real game it is only a rough guess
+/// from Bluetooth signal strength, so it never shows a distance or direction.
 class RadarChip extends StatelessWidget {
-  const RadarChip({super.key, required this.heat});
+  const RadarChip({super.key, required this.heat, this.practice = false});
   final Heat heat;
+
+  /// In practice the heat comes from the bots' made-up distances.
+  final bool practice;
 
   @override
   Widget build(BuildContext context) {
     final (label, color, bars) = switch (heat) {
-      Heat.close => ('Enemy very close', const Color(0xFFFF4D4D), 3),
-      Heat.near => ('Enemy nearby', const Color(0xFFFFA53D), 2),
-      Heat.far => ('Enemy in range', const Color(0xFFFFE14D), 1),
-      Heat.none => ('No enemy close', Colors.white54, 0),
+      Heat.close => ('Enemy very close', tacAlert, 3),
+      Heat.near => ('Enemy nearby', const Color(0xFFFF9A3C), 2),
+      Heat.far => ('Enemy in range', tacAmber, 1),
+      Heat.none => ('No enemy close', tacMuted, 0),
     };
     return IgnorePointer(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withValues(alpha: 0.7)),
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, 3),
+        decoration: ShapeDecoration(
+          color: const Color(0xB00A0D0C),
+          shape: cutCorners(6, BorderSide(color: color.withValues(alpha: 0.7))),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            const Icon(Icons.radar, size: 15, color: tacMuted),
+            const SizedBox(width: 6),
             for (var i = 0; i < 3; i++)
               Container(
                 width: 4,
                 height: 6.0 + i * 4,
-                margin: const EdgeInsets.only(right: 2),
-                decoration: BoxDecoration(
-                  color: i < bars ? color : Colors.white24,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+                margin: const EdgeInsets.only(right: 2, bottom: 3),
+                color: i < bars ? color : Colors.white24,
               ),
             const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
-            ),
+            Text(label.toUpperCase(), style: tekoStyle(16, color: color, spacing: 1)),
             const SizedBox(width: 4),
-            const Text('(approx.)', style: TextStyle(color: Colors.white54, fontSize: 10)),
+            Text(practice ? '(BOTS)' : '(APPROX.)', style: tekoStyle(13, color: tacMuted)),
           ],
         ),
       ),

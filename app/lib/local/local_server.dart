@@ -39,13 +39,20 @@ class LocalServer {
   /// The room the host made, for the Wi-Fi beacon.
   RefRoom? get room => referee.rooms.isEmpty ? null : referee.rooms.values.first;
 
-  /// Starts listening on every network the phone is on.
-  static Future<LocalServer> start({int port = lanGamePort, Referee? referee, int? roundMs}) async {
+  /// Starts listening on every network the phone is on, or only inside the
+  /// phone when [phoneOnly] (practice games).
+  static Future<LocalServer> start({
+    int port = lanGamePort,
+    Referee? referee,
+    int? roundMs,
+    bool phoneOnly = false,
+  }) async {
+    final where = phoneOnly ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4;
     HttpServer http;
     try {
-      http = await HttpServer.bind(InternetAddress.anyIPv4, port);
+      http = await HttpServer.bind(where, phoneOnly ? 0 : port);
     } on SocketException {
-      http = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      http = await HttpServer.bind(where, 0);
     }
     final server = LocalServer._(http, referee ?? Referee(), roundMs);
     server._run();
@@ -225,6 +232,44 @@ class LocalServer {
       default:
         return deny('unknown_type');
     }
+  }
+
+  // ---- Practice bots ----
+  // Bots are players with no connection. These let the practice session act
+  // for them through the same referee, and tell the real phone what happened.
+
+  /// Adds a bot to [room] on [team], with a colour so the round can start.
+  RefPlayer? addBot(RefRoom room, String name, String team, double hue) {
+    final r = referee.joinRoom(room.code, name);
+    final bot = r.player;
+    if (bot == null) return null;
+    referee.setTeam(room, bot.id, team);
+    referee.setColor(room, bot.id, hue, 0.85, 0.85);
+    _pushState(room);
+    return bot;
+  }
+
+  /// Takes a bot out of the lobby.
+  void removeBot(RefRoom room, String botId) {
+    referee.leave(room, botId);
+    _pushState(room);
+  }
+
+  /// A bot fires at [targetId]. If [hits], it claims the hit too. A bot with
+  /// an empty magazine reloads instead.
+  void botShoot(RefRoom room, String botId, String targetId, {required bool hits, bool head = false}) {
+    final fired = referee.fire(room, botId);
+    if (!fired.ok) {
+      if (fired.reason == 'empty') referee.reload(room, botId);
+      _checkEnd(room);
+      return;
+    }
+    if (hits) {
+      final r = referee.hit(room, botId, fired.pulseId!, targetId, 0.9, head ? 'head' : 'body');
+      if (r.ok) _broadcast(room, {'t': 'tagged', ...r.event!});
+    }
+    _pushState(room);
+    _checkEnd(room);
   }
 
   Future<void> close() async {

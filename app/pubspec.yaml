@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.6.0+6
+version: 0.7.0+7
 
 environment:
   sdk: ^3.14.3
@@ -42,6 +42,7 @@ dependencies:
   audioplayers: ^6.8.1
   flutter_blue_plus: ^2.3.17
   flutter_ble_peripheral: ^3.2.2
+  sensors_plus: ^7.1.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -69,6 +70,20 @@ flutter:
     - assets/guns/fp/
     - assets/sounds/
     - assets/ui/
+
+  # Free fonts under the SIL Open Font License (see assets/fonts/OFL-*.txt).
+  fonts:
+    - family: Teko
+      fonts:
+        - asset: assets/fonts/Teko-Variable.ttf
+    - family: Rajdhani
+      fonts:
+        - asset: assets/fonts/Rajdhani-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Rajdhani-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Rajdhani-Bold.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

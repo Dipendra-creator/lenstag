@@ -78,7 +78,11 @@ class _GunViewState extends State<GunView> with TickerProviderStateMixin {
     _recoil = AnimationController(vsync: this, duration: const Duration(milliseconds: 170), value: 1);
     _swap = AnimationController(vsync: this, duration: const Duration(milliseconds: 420), value: 1);
     _reload = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
-    _lower = AnimationController(vsync: this, duration: const Duration(milliseconds: 300), value: widget.lowered ? 1 : 0);
+    _lower = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      value: widget.lowered ? 1 : 0,
+    );
     _aim = AnimationController(vsync: this, duration: const Duration(milliseconds: 180), value: widget.aiming ? 1 : 0);
     if (widget.reloading) _reload.value = 1;
     widget.controller.addListener(_onShot);
@@ -104,11 +108,13 @@ class _GunViewState extends State<GunView> with TickerProviderStateMixin {
     _flashAngle = _rng.nextDouble() * math.pi;
     if (_cases.length < 12) {
       // Reference pixels per second: out to the right and up.
-      _cases.add(_Case(
-        Offset.zero,
-        Offset(380 + _rng.nextDouble() * 240, -700 - _rng.nextDouble() * 260),
-        (_rng.nextDouble() - 0.5) * 30,
-      ));
+      _cases.add(
+        _Case(
+          Offset.zero,
+          Offset(380 + _rng.nextDouble() * 240, -700 - _rng.nextDouble() * 260),
+          (_rng.nextDouble() - 0.5) * 30,
+        ),
+      );
     }
   }
 
@@ -151,132 +157,142 @@ class _GunViewState extends State<GunView> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      final size = Size(box.maxWidth, box.maxHeight);
-      final s = size.height / FpPose.frame.height;
-      final centre = size.center(Offset.zero);
-      Offset toScreen(Offset ref) => centre + (ref - FpPose.centre) * s;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final size = Size(box.maxWidth, box.maxHeight);
+        final s = size.height / FpPose.frame.height;
+        final centre = size.center(Offset.zero);
+        Offset toScreen(Offset ref) => centre + (ref - FpPose.centre) * s;
 
-      final look = _shown.look;
-      final aim = Curves.easeOut.transform(_aim.value);
-      final r = math.pow(1 - _recoil.value, 2).toDouble() * look.kick;
-      final swap = math.sin(_swap.value * math.pi);
-      final reload = Curves.easeInOut.transform(_reload.value);
-      final lower = Curves.easeInOut.transform(_lower.value);
-      final steady = 1 - 0.7 * aim;
-      final sway = Offset(
-        (math.sin(_time * 1.3) * 7 + math.sin(_time * 0.7) * 4) * steady,
-        math.sin(_time * 2.6) * 5 * steady,
-      );
-      final bob = reload * math.sin(_time * 9) * 5;
-      final flashing = _recoil.value < 0.4;
-      final flashT = (_recoil.value / 0.4).clamp(0.0, 1.0);
-      final reticle = widget.reticleColor ?? look.accent;
+        final look = _shown.look;
+        final aim = Curves.easeOut.transform(_aim.value);
+        final r = math.pow(1 - _recoil.value, 2).toDouble() * look.kick;
+        final swap = math.sin(_swap.value * math.pi);
+        final reload = Curves.easeInOut.transform(_reload.value);
+        final lower = Curves.easeInOut.transform(_lower.value);
+        final steady = 1 - 0.7 * aim;
+        final sway = Offset(
+          (math.sin(_time * 1.3) * 7 + math.sin(_time * 0.7) * 4) * steady,
+          math.sin(_time * 2.6) * 5 * steady,
+        );
+        final bob = reload * math.sin(_time * 9) * 5;
+        final flashing = _recoil.value < 0.4;
+        final flashT = (_recoil.value / 0.4).clamp(0.0, 1.0);
+        final reticle = widget.reticleColor ?? look.accent;
 
-      // Shared drop for changing guns, reloading and resting (reference px).
-      final drop = swap * 520 + reload * 170 + bob + lower * 600;
+        // Shared drop for changing guns, reloading and resting (reference px).
+        final drop = swap * 520 + reload * 170 + bob + lower * 600;
 
-      final layers = <Widget>[];
+        final layers = <Widget>[];
 
-      // Held at the hip: fades and slides toward the middle as you scope in.
-      if (aim < 1) {
-        final pose = look.hip;
-        final pivot = toScreen(pose.pivot);
-        final towardCentre = (FpPose.centre - pose.muzzle) * 0.35 * aim;
-        final shift = (sway + Offset(r * 26, r * 30 + drop) + towardCentre) * s;
-        final angle = r * 0.07 + reload * 0.22 + swap * 0.25 + lower * 0.15;
-        final m = Matrix4.identity()
-          ..translateByDouble(shift.dx, shift.dy, 0, 1)
-          ..translateByDouble(pivot.dx, pivot.dy, 0, 1)
-          ..rotateZ(angle)
-          ..scaleByDouble(1 + r * 0.04, 1 + r * 0.04, 1, 1)
-          ..translateByDouble(-pivot.dx, -pivot.dy, 0, 1);
-        layers.add(_poseLayer(
-          pose: pose,
-          toScreen: toScreen,
-          s: s,
-          transform: m,
-          opacity: 1 - aim,
-          flash: flashing && aim < 0.5,
-          flashT: flashT,
-          frontal: false,
-          look: look,
-        ));
-      }
-
-      // Looking down the sights.
-      final ads = look.ads;
-      if (aim > 0 && ads != null) {
-        final pivot = toScreen(ads.pivot);
-        final shift = (sway * 0.5 + Offset(0, r * 16 + drop + (1 - aim) * 140)) * s;
-        final m = Matrix4.identity()
-          ..translateByDouble(shift.dx, shift.dy, 0, 1)
-          ..translateByDouble(pivot.dx, pivot.dy, 0, 1)
-          ..rotateZ(r * 0.012)
-          ..scaleByDouble(1 + r * 0.05, 1 + r * 0.05, 1, 1)
-          ..translateByDouble(-pivot.dx, -pivot.dy, 0, 1);
-        layers.add(_poseLayer(
-          pose: ads,
-          toScreen: toScreen,
-          s: s,
-          transform: m,
-          opacity: aim,
-          flash: flashing && aim >= 0.5,
-          flashT: flashT,
-          frontal: true,
-          look: look,
-        ));
-        if (look.sight != SightKind.iron) {
-          layers.add(Positioned.fill(
-            child: Opacity(
-              opacity: aim,
-              child: Transform.translate(
-                offset: Offset(sway.dx * 0.15, sway.dy * 0.15) * s,
-                child: CustomPaint(painter: _DotSightPainter(kind: look.sight, color: reticle, scale: s)),
-              ),
+        // Held at the hip: fades and slides toward the middle as you scope in.
+        if (aim < 1) {
+          final pose = look.hip;
+          final pivot = toScreen(pose.pivot);
+          final towardCentre = (FpPose.centre - pose.muzzle) * 0.35 * aim;
+          final shift = (sway + Offset(r * 26, r * 30 + drop) + towardCentre) * s;
+          final angle = r * 0.07 + reload * 0.22 + swap * 0.25 + lower * 0.15;
+          final m = Matrix4.identity()
+            ..translateByDouble(shift.dx, shift.dy, 0, 1)
+            ..translateByDouble(pivot.dx, pivot.dy, 0, 1)
+            ..rotateZ(angle)
+            ..scaleByDouble(1 + r * 0.04, 1 + r * 0.04, 1, 1)
+            ..translateByDouble(-pivot.dx, -pivot.dy, 0, 1);
+          layers.add(
+            _poseLayer(
+              pose: pose,
+              toScreen: toScreen,
+              s: s,
+              transform: m,
+              opacity: 1 - aim,
+              flash: flashing && aim < 0.5,
+              flashT: flashT,
+              frontal: false,
+              look: look,
             ),
-          ));
+          );
         }
-      }
 
-      // The sniper scope: the gun is out of view and the lens fills the screen.
-      if (aim > 0 && ads == null) {
-        final kick = Offset(0, r * 38 + drop * 0.3) * s + sway * 0.25 * s;
-        layers.add(Positioned.fill(
-          child: Opacity(
-            opacity: aim,
-            child: CustomPaint(
-              painter: _ScopePainter(
-                color: reticle,
-                offset: kick,
-                flash: flashing ? 1 - flashT : 0,
-                zoomIn: aim,
-              ),
+        // Looking down the sights.
+        final ads = look.ads;
+        if (aim > 0 && ads != null) {
+          final pivot = toScreen(ads.pivot);
+          final shift = (sway * 0.5 + Offset(0, r * 16 + drop + (1 - aim) * 140)) * s;
+          final m = Matrix4.identity()
+            ..translateByDouble(shift.dx, shift.dy, 0, 1)
+            ..translateByDouble(pivot.dx, pivot.dy, 0, 1)
+            ..rotateZ(r * 0.012)
+            ..scaleByDouble(1 + r * 0.05, 1 + r * 0.05, 1, 1)
+            ..translateByDouble(-pivot.dx, -pivot.dy, 0, 1);
+          layers.add(
+            _poseLayer(
+              pose: ads,
+              toScreen: toScreen,
+              s: s,
+              transform: m,
+              opacity: aim,
+              flash: flashing && aim >= 0.5,
+              flashT: flashT,
+              frontal: true,
+              look: look,
             ),
-          ),
-        ));
-      }
+          );
+          if (look.sight != SightKind.iron) {
+            layers.add(
+              Positioned.fill(
+                child: Opacity(
+                  opacity: aim,
+                  child: Transform.translate(
+                    offset: Offset(sway.dx * 0.15, sway.dy * 0.15) * s,
+                    child: CustomPaint(
+                      painter: _DotSightPainter(kind: look.sight, color: reticle, scale: s),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+        }
 
-      return Stack(clipBehavior: Clip.none, children: [
-        // A soft light from the flash across the screen.
-        if (flashing)
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: _alignmentOf(toScreen(aim > 0.5 && ads != null ? ads.muzzle : look.hip.muzzle), size),
-                  radius: 0.7,
-                  colors: [
-                    const Color(0xFFFFC870).withValues(alpha: 0.24 * (1 - flashT)),
-                    Colors.transparent,
-                  ],
+        // The sniper scope: the gun is out of view and the lens fills the screen.
+        if (aim > 0 && ads == null) {
+          final kick = Offset(0, r * 38 + drop * 0.3) * s + sway * 0.25 * s;
+          layers.add(
+            Positioned.fill(
+              child: Opacity(
+                opacity: aim,
+                child: CustomPaint(
+                  painter: _ScopePainter(color: reticle, offset: kick, flash: flashing ? 1 - flashT : 0, zoomIn: aim),
                 ),
               ),
             ),
-          ),
-        ...layers,
-      ]);
-    });
+          );
+        }
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // A soft light from the flash across the screen.
+            if (flashing)
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: _alignmentOf(toScreen(aim > 0.5 && ads != null ? ads.muzzle : look.hip.muzzle), size),
+                      radius: 0.7,
+                      colors: [
+                        const Color(0xFFFFC870).withValues(alpha: 0.24 * (1 - flashT)),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ...layers,
+          ],
+        );
+      },
+    );
   }
 
   Alignment _alignmentOf(Offset p, Size size) => Alignment(p.dx / size.width * 2 - 1, p.dy / size.height * 2 - 1);
@@ -306,44 +322,50 @@ class _GunViewState extends State<GunView> with TickerProviderStateMixin {
         opacity: opacity.clamp(0.0, 1.0),
         child: Transform(
           transform: transform,
-          child: Stack(clipBehavior: Clip.none, children: [
-            // Seen along the barrel, the flash is behind the gun; from the
-            // hip it bursts out in front of the muzzle.
-            if (flash && frontal)
-              _flash(muzzle, flashSize, 0, flashT, look.accent, frontal: true),
-            Positioned(
-              left: topLeft.dx,
-              top: topLeft.dy,
-              width: pose.rect.width * s,
-              height: pose.rect.height * s,
-              child: Image.asset(pose.asset, fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
-            ),
-            if (flash && !frontal)
-              _flash(muzzle, flashSize, flashAngle, flashT, look.accent, frontal: false),
-            for (final c in _cases)
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Seen along the barrel, the flash is behind the gun; from the
+              // hip it bursts out in front of the muzzle.
+              if (flash && frontal) _flash(muzzle, flashSize, 0, flashT, look.accent, frontal: true),
               Positioned(
-                left: port.dx + c.pos.dx * s - caseSize / 2,
-                top: port.dy + c.pos.dy * s,
-                child: Transform.rotate(
-                  angle: c.angle,
-                  child: Opacity(
-                    opacity: (1 - c.age / 0.7).clamp(0.0, 1.0),
-                    child: Container(
-                      width: caseSize,
-                      height: caseSize * 0.36,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFFFE29A), Color(0xFFC08A2E)],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
+                left: topLeft.dx,
+                top: topLeft.dy,
+                width: pose.rect.width * s,
+                height: pose.rect.height * s,
+                child: Image.asset(
+                  pose.asset,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.medium,
+                  gaplessPlayback: true,
+                ),
+              ),
+              if (flash && !frontal) _flash(muzzle, flashSize, flashAngle, flashT, look.accent, frontal: false),
+              for (final c in _cases)
+                Positioned(
+                  left: port.dx + c.pos.dx * s - caseSize / 2,
+                  top: port.dy + c.pos.dy * s,
+                  child: Transform.rotate(
+                    angle: c.angle,
+                    child: Opacity(
+                      opacity: (1 - c.age / 0.7).clamp(0.0, 1.0),
+                      child: Container(
+                        width: caseSize,
+                        height: caseSize * 0.36,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFFFFE29A), Color(0xFFC08A2E)],
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                          ),
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ]),
+            ],
+          ),
         ),
       ),
     );
@@ -388,10 +410,12 @@ class _FlashPainter extends CustomPainter {
       c,
       rad * 1.1,
       Paint()
-        ..shader = RadialGradient(colors: [
-          tint.withValues(alpha: 0.55 * fade),
-          tint.withValues(alpha: 0),
-        ]).createShader(Rect.fromCircle(center: c, radius: rad * 1.1)),
+        ..shader = RadialGradient(
+          colors: [
+            tint.withValues(alpha: 0.55 * fade),
+            tint.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromCircle(center: c, radius: rad * 1.1)),
     );
 
     final spikes = Path();
@@ -545,10 +569,12 @@ class _ScopePainter extends CustomPainter {
         at,
         r * 0.9,
         Paint()
-          ..shader = RadialGradient(colors: [
-            const Color(0xFFFFD28A).withValues(alpha: 0.45 * flash),
-            const Color(0x00FFD28A),
-          ]).createShader(Rect.fromCircle(center: at, radius: r * 0.9)),
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFFFFD28A).withValues(alpha: 0.45 * flash),
+              const Color(0x00FFD28A),
+            ],
+          ).createShader(Rect.fromCircle(center: at, radius: r * 0.9)),
       );
     }
   }

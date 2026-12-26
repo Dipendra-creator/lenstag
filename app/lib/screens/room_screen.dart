@@ -252,7 +252,7 @@ class _Lobby extends StatelessWidget {
               )
             else
               TacOutlineButton(
-                label: 'Scan me again',
+                label: 'Scan again or a friend',
                 icon: Icons.center_focus_strong,
                 onPressed: () => _scan(context),
               ),
@@ -390,7 +390,7 @@ class _Lobby extends StatelessWidget {
     final tip = Text(
       practice != null
           ? 'Practice runs only on this phone. Rounds last 2 minutes.'
-          : 'Each player taps Scan me once. On Wi-Fi, LensTag learns how you look (hair, face, clothes) on the '
+          : 'Each player taps Scan me once, or picks a friend there and scans them. On Wi-Fi, LensTag learns how you look (hair, face, clothes) on the '
                 'game phones only, so any clothes work. Online matches use a bright shirt or band.',
       style: const TextStyle(color: tacMuted, fontSize: 12),
     );

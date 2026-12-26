@@ -189,7 +189,15 @@ class LocalServer {
         final r = referee.setTeam(room, me, team as String);
         return r.ok ? _pushState(room) : deny(r.reason!);
       case 'color':
-        final r = referee.setColor(room, me, dbl(msg['h']), dbl(msg['s']), dbl(msg['v']), looks: msg['looks']);
+        final r = referee.setColor(
+          room,
+          me,
+          dbl(msg['h']),
+          dbl(msg['s']),
+          dbl(msg['v']),
+          looks: msg['looks'],
+          forId: msg['for'] is String ? msg['for'] as String : null,
+        );
         return r.ok ? _pushState(room) : deny(r.reason!);
       case 'start':
         final r = referee.start(room, me, _roundMs);

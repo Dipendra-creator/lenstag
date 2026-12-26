@@ -11,9 +11,11 @@ class MainActivity : FlutterActivity() {
     // a multicast lock. LensTag holds one only while it looks for or hosts a
     // game on the same Wi-Fi (see lib/local/lan.dart).
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var camera: CameraEngine? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        camera = CameraEngine(this, this, flutterEngine.renderer, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lenstag/lan").setMethodCallHandler { call, result ->
             when (call.method) {
                 "acquire" -> result.success(acquireLock())
@@ -24,6 +26,17 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        camera?.shutDown()
+        camera = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (camera?.onPermissionAnswer(code) == true) return
+        super.onRequestPermissionsResult(code, permissions, results)
     }
 
     private fun acquireLock(): Boolean = try {

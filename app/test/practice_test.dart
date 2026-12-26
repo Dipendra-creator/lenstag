@@ -66,8 +66,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(s.client.room!.player(s.bots.first.id)!.shield, lessThan(100));
 
-      s.server.botShoot(s.room, s.bots[1].id, s.client.playerId!, hits: true);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // Bots also fire by themselves, at random: right after such a shot this one's gun isn't ready yet and the
+      // referee refuses, so ask again until one goes off.
+      for (var i = 0; i < 20 && s.client.me!.shield >= 100; i++) {
+        s.server.botShoot(s.room, s.bots[1].id, s.client.playerId!, hits: true);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
       expect(s.client.me!.shield, lessThan(100));
     } finally {
       await s.close();

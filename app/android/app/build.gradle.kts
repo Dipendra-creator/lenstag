@@ -29,11 +29,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // LensTag's own key, when the build is given one (GitHub Actions: see .github/workflows/android-apk.yml). Android
+    // only installs an update over an app signed with the same key.
+    val keyFile = System.getenv("LENSTAG_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    if (keyFile != null) {
+        signingConfigs.create("lenstag") {
+            storeFile = file(keyFile)
+            storePassword = System.getenv("LENSTAG_STORE_PASSWORD")
+            keyAlias = System.getenv("LENSTAG_KEY_ALIAS")
+            keyPassword = System.getenv("LENSTAG_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without that key, the debug one, so `flutter run --release` and a fresh checkout still work.
+            signingConfig = signingConfigs.getByName(if (keyFile != null) "lenstag" else "debug")
             // Code shrinking is off on purpose. With it on, R8 removed the constructor
             // WorkManager's database (androidx.work.impl.WorkDatabase_Impl) is created with by
             // reflection, so the app crashed the moment it opened (v0.2.0). The libraries here

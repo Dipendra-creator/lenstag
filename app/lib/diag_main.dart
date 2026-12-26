@@ -50,7 +50,8 @@ class _DiagState extends State<Diag> {
     if (_s!.looks != _looks) {
       _looks = _s!.looks;
       _frames++;
-      final f = _s!.frame!;
+      final f = _s!.frame;
+      if (f == null) return;
       _people += f.people.length;
       if (f.people.isNotEmpty) {
         final p = f.people.first;
@@ -80,45 +81,14 @@ class _DiagState extends State<Diag> {
 
   Future<void> _run() async {
     await Future<void>.delayed(const Duration(seconds: 3));
-    try {
-      await _photos();
-    } catch (e) {
-      log('photos failed $e');
-    }
-    log('photos done');
-    _open(front: false);
     log('back open');
-    await Future<void>.delayed(const Duration(seconds: 20));
-    log('back frames=$_frames people=$_people last=$_last err=${_s!.error} aspect=${_s!.feed.aspect}');
-    log('turn it');
-    await Future<void>.delayed(const Duration(seconds: 25));
-    log('turned frames=$_frames people=$_people last=$_last');
-    var front = false;
-    for (var i = 0; i < 10; i++) {
-      _close();
-      front = !front;
-      _frames = 0;
-      _open(front: front);
-      await Future<void>.delayed(const Duration(seconds: 5));
-      log('switch $i front=$front first5s=$_frames err=${_s!.error}');
-    }
-    _close();
-    final sfx = Sfx();
-    await sfx.load();
     _open(front: false);
-    log('round start sounds=${sfx.count}');
-    final t0 = DateTime.now();
-    var shots = 0;
-    Timer.periodic(const Duration(milliseconds: 130), (_) {
-      if (DateTime.now().difference(t0).inSeconds % 10 < 6) {
-        sfx.shot('falcon');
-        shots++;
-      }
-    });
-    for (var i = 0; i < 36; i++) {
+    for (var i = 0; i < 200; i++) {
       _frames = _people = 0;
-      await Future<void>.delayed(const Duration(seconds: 10));
-      log('round t=${(i + 1) * 10}s frames=$_frames people=$_people shots=$shots rssMB=${ProcessInfo.currentRss >> 20} stopped=${_s!.stopped} err=${_s!.error} sounds=${sfx.count}');
+      _last = '';
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final r = _s!.tracker;
+      log('t=${i * 2} frames=$_frames people=$_people tracks=${r.tracks.length} last=$_last');
     }
     log('END');
   }

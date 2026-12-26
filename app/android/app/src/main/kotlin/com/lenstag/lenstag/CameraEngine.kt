@@ -101,12 +101,7 @@ class CameraEngine(
     private val turned = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
-        override fun onDisplayChanged(id: Int) {
-            val r = displayRotation()
-            preview?.targetRotation = r
-            analysis?.targetRotation = r
-            sendPicture()
-        }
+        override fun onDisplayChanged(id: Int) = followTurn()
     }
 
     init {
@@ -227,6 +222,7 @@ class CameraEngine(
         analysis?.clearAnalyzer()
         p.unbindAll()
         val rotation = displayRotation()
+        facing = rotation
 
         val previewBuilder = Preview.Builder()
             .setResolutionSelector(wide(1280, 720))
@@ -297,6 +293,24 @@ class CameraEngine(
         }
     }
 
+    /** The way the screen was turned when the picture was last set right. */
+    private var facing = -1
+    private var dumpedAt = 0L
+
+    /**
+     * Keeps the picture upright when the phone is turned from one landscape to the other. Newer Androids tell us
+     * before the new turn can be read, so the watchdog asks again too.
+     */
+    private fun followTurn() {
+        val r = displayRotation()
+        if (r == facing || texture == null) return
+        facing = r
+        note("turned to $r")
+        preview?.targetRotation = r
+        analysis?.targetRotation = r
+        sendPicture()
+    }
+
     private var turnNeeded = 0
     private var pictureSize = Size(1280, 720)
 
@@ -350,6 +364,7 @@ class CameraEngine(
 
     /** Looks at whether pictures still come, and starts the camera again when they don't. */
     private fun check() {
+        followTurn()
         val now = SystemClock.elapsedRealtime()
         if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             // Android pauses the camera behind a dialog or another app; that isn't a fault.
@@ -421,6 +436,12 @@ class CameraEngine(
                     note("person finder ready in ${SystemClock.elapsedRealtime() - started}ms")
                 }
                 val picture = image.toBitmap()
+                if (started - dumpedAt > 1500) {
+                    dumpedAt = started
+                    val part = java.io.File(activity.filesDir, "look.part")
+                    part.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+                    part.renameTo(java.io.File(activity.filesDir, "look.jpg"))
+                }
                 // Every other look is a close-up of the middle, for players far away. Someone near fills the
                 // whole picture, so then the close-up would only see part of them.
                 val closeUp = !front && !someoneNear && looks % 2 == 1

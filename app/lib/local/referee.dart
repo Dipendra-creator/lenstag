@@ -286,9 +286,13 @@ class Referee {
   /// Saves a player's scan. With [looks] (how they look, Wi-Fi games only)
   /// players are told apart by more than colour, so grey or black clothes
   /// and two players in similar colours are fine.
-  RefResult setColor(RefRoom room, String playerId, double h, double s, double v, {Object? looks}) {
+  ///
+  /// [forId] is who was scanned, when it wasn't [playerId] themselves: a friend
+  /// scanning you with their own phone saves your looks, not theirs.
+  RefResult setColor(RefRoom room, String playerId, double h, double s, double v, {Object? looks, String? forId}) {
     if (room.phase != 'lobby') return const RefResult.fail('match_running');
-    final player = room.players[playerId];
+    if (!room.players.containsKey(playerId)) return const RefResult.fail('not_in_room');
+    final player = room.players[forId ?? playerId];
     if (player == null) return const RefResult.fail('not_in_room');
     final valid = h.isFinite && h >= 0 && h < 360 && s.isFinite && s >= 0 && s <= 1 && v.isFinite && v >= 0 && v <= 1;
     if (!valid) return const RefResult.fail('bad_color');
@@ -297,7 +301,7 @@ class Referee {
     if (appearance == null) {
       if (s < 0.25 || v < 0.2) return const RefResult.fail('color_too_dull');
       for (final other in room.players.values) {
-        if (other.id != playerId && other.color != null && hueDistance(other.color!.h, h) < 25) {
+        if (other.id != player.id && other.color != null && hueDistance(other.color!.h, h) < 25) {
           return const RefResult.fail('color_too_close');
         }
       }
@@ -470,6 +474,7 @@ class Referee {
     return {
       'code': room.code,
       'hostId': room.hostId,
+      'scanOthers': true,
       'phase': room.phase,
       'timeLeftMs': room.phase == 'playing' ? max(0, room.endsAt - t) : 0,
       'score': Map.of(room.score),

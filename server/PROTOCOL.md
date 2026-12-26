@@ -11,7 +11,7 @@ The server is the referee: it owns shields, ammo, tags and the clock.
 | `join` | `code`, `name` | Join a room in its lobby. |
 | `resume` | `code`, `playerId`, `token` | Rejoin after a dropped connection. |
 | `team` | `team` (`red` or `blue`) | Lobby only. |
-| `color` | `h` 0-360, `s` 0-1, `v` 0-1 | The player's calibrated colour. Lobby only. |
+| `color` | `h` 0-360, `s` 0-1, `v` 0-1 | The player's calibrated colour. Lobby only. (Wi-Fi games hosted by a phone also take `looks`, and `for`: the id of the player who was scanned, when their room state says `scanOthers`. This server never gets either.) |
 | `start` | | Host only. Needs both teams and every colour scanned. Also starts a rematch. |
 | `fire` | `seq` (optional whole number) | Ask for a shot with the gun in hand. Answered with `fired` or `denied`, each carrying the same `seq`, so several shots can be in flight. |
 | `hit` | `pulseId`, `targetId`, `confidence` 0-1, `part` (`body` or `head`, default `body`) | Claim that a shot hit someone. |

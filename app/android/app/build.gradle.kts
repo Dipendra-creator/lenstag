@@ -29,6 +29,10 @@ android {
         versionName = flutter.versionName
     }
 
+    androidResources {
+        noCompress += "tflite" // the models are read straight from the APK
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -54,4 +58,14 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// The camera and the person finder (CameraEngine.kt, PeopleFinder.kt). CameraX is the version the camera plugin
+// brings too, so there is one copy of it.
+dependencies {
+    val camerax = "1.6.2"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("org.tensorflow:tensorflow-lite:2.17.0")
 }

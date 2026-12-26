@@ -1,0 +1,7 @@
+person_detector.tflite  EfficientDet-Lite0 (int8), trained on COCO
+person_mask.tflite      Selfie segmenter (square, float16)
+
+Both are published by Google with MediaPipe under the Apache License 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector
+https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter

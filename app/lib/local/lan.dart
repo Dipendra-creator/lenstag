@@ -58,7 +58,13 @@ class LanGame {
 
 /// What the host puts in its beacon.
 class BeaconInfo {
-  const BeaconInfo({required this.code, required this.port, required this.hostName, required this.players, required this.phase});
+  const BeaconInfo({
+    required this.code,
+    required this.port,
+    required this.hostName,
+    required this.players,
+    required this.phase,
+  });
   final String code;
   final int port;
   final String hostName;
@@ -73,6 +79,7 @@ class LanNode {
   final RawDatagramSocket _socket;
   final List<({InternetAddress address, int port})> _targets;
   final String key;
+
   /// When this phone opened the node; goes in its beacons.
   final int since;
 
@@ -95,7 +102,10 @@ class LanNode {
 
   /// Opens the socket. [listenPort] and [targets] can be changed for tests on
   /// one machine; on a phone the defaults are right.
-  static Future<LanNode> open({int listenPort = lanBeaconPort, List<({InternetAddress address, int port})>? targets}) async {
+  static Future<LanNode> open({
+    int listenPort = lanBeaconPort,
+    List<({InternetAddress address, int port})>? targets,
+  }) async {
     await lanMulticastLock(true);
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, listenPort, reuseAddress: true);
     socket.broadcastEnabled = true;

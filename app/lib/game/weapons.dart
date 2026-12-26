@@ -17,16 +17,16 @@ class WeaponSpec {
   });
 
   WeaponSpec.fromJson(Map<String, dynamic> j)
-      : id = j['id'] as String,
-        name = j['name'] as String,
-        kind = j['kind'] as String,
-        caliber = j['caliber'] as String,
-        damage = (j['damage'] as num).toInt(),
-        headMultiplier = (j['headMultiplier'] as num).toDouble(),
-        magSize = (j['magSize'] as num).toInt(),
-        fireGapMs = (j['fireGapMs'] as num).toInt(),
-        auto = j['auto'] as bool,
-        reloadMs = (j['reloadMs'] as num).toInt();
+    : id = j['id'] as String,
+      name = j['name'] as String,
+      kind = j['kind'] as String,
+      caliber = j['caliber'] as String,
+      damage = (j['damage'] as num).toInt(),
+      headMultiplier = (j['headMultiplier'] as num).toDouble(),
+      magSize = (j['magSize'] as num).toInt(),
+      fireGapMs = (j['fireGapMs'] as num).toInt(),
+      auto = j['auto'] as bool,
+      reloadMs = (j['reloadMs'] as num).toInt();
 
   final String id;
   final String name;

@@ -101,8 +101,30 @@ class GameClient extends ChangeNotifier {
 
   /// Saves this player's scan: their shirt colour and, in Wi-Fi games, how
   /// they look. The online server only ever gets the colour.
-  Future<String?> setColor(Hsv c, {Appearance? looks}) =>
-      _simple({'t': 'color', ...c.toJson(), if (local && looks != null && !looks.isEmpty) 'looks': looks.toJson()});
+  ///
+  /// [forId] is a friend you scanned. Their looks go to them, for every phone
+  /// in a Wi-Fi game. In an online game, or one hosted by an older LensTag,
+  /// they stay on this phone: enough for it to know whom you hit.
+  Future<String?> setColor(Hsv c, {Appearance? looks, String? forId}) async {
+    final friend = forId != null && forId != playerId;
+    if (friend && !(local && (room?.scanOthers ?? false))) {
+      if (looks == null) return 'Not enough of them was in view. Try again.';
+      _seenHere[forId] = looks;
+      notifyListeners();
+      return null;
+    }
+    return _simple({
+      't': 'color',
+      ...c.toJson(),
+      if (local && looks != null && !looks.isEmpty) 'looks': looks.toJson(),
+      if (friend) 'for': forId,
+    });
+  }
+
+  final _seenHere = <String, Appearance>{};
+
+  /// How [p] looks: from this phone's own scan of them, or the shared one.
+  Appearance? looksOf(PlayerState p) => _seenHere[p.id] ?? p.looks;
   Future<String?> start() => _simple({'t': 'start'}, ok: 'started');
   void reload() => _send({'t': 'reload'});
   void switchWeapon(String id) => _send({'t': 'weapon', 'weapon': id});
@@ -140,6 +162,7 @@ class GameClient extends ChangeNotifier {
     _channel = null;
     room = null;
     code = null;
+    _seenHere.clear();
     playerId = null;
     _token = null;
     connected = false;

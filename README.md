@@ -75,14 +75,14 @@ download for them yet.
 <td width="33%" valign="top">
 <img src="docs/media/icons/pose.svg" width="44" alt=""><br>
 <b>Sees the player, not just a colour</b><br>
-Google ML Kit pose detection finds the shoulders and hips of the person in view and builds a
-chest box. A hit only counts when the ring sits inside it, the body looks like a real person,
-and it stays there for most of the last few frames, so shooting a wall or a poster does nothing.
+The phone finds every person in view, from the front, side or back and even half hidden, and works
+out which pixels are them. A hit counts anywhere on the body, head to feet. A wall, or the gap
+beside someone, does nothing.
 </td>
 <td width="33%" valign="top">
 <img src="docs/media/icons/colour.svg" width="44" alt=""><br>
 <b>Knows who you hit</b><br>
-Each player taps **Scan me** once (selfie camera, or a friend scans them). On Wi-Fi the phone
+Each player taps **Scan me** once, or a friend picks their name and scans them. On Wi-Fi the phone
 learns the colours of their hair, face and clothes, so two people in the same white shirt are
 still told apart. Only colour counts are shared, between the game phones, and only for that game.
 </td>
@@ -154,8 +154,8 @@ the right. Automatic guns keep firing while you hold **FIRE**.
 - **Ammo is limited.** Spare rounds are shared by calibre: 90 × 9mm (Viper and Hornet), 90 ×
   5.56mm and 15 × 7.62mm. When they run out, change guns. You get a full load back after being
   frozen.
-- **Headshots.** The pose model also finds the nose, eyes and ears. With the ring on someone's
-  head the label says **HEAD**, the hit marker turns red and the damage goes up.
+- **Headshots.** With the ring on someone's head the label says **HEAD**, the hit marker turns red
+  and the damage goes up.
 - **Seen from behind.** You hold each gun in first person: the barrel points at the ring in the
   middle, so the shot goes where the gun is aimed.
 - **Scope in and out.** Tap **SCOPE** to look down the sights and zoom the camera (Viper iron
@@ -178,15 +178,19 @@ synthesised for LensTag; no outside artwork or recordings are used.
 
 <img src="docs/media/how-a-hit-works.svg" alt="Five steps from a camera frame to a tag: camera frame, find the body, read the colour, score it, referee decides" width="100%">
 
-1. **Camera frame.** The back camera streams frames to the app (`TargetScanner`).
-2. **Find the body.** ML Kit pose detection (stream mode) returns body landmarks. The shoulders
-   and hips, when each is at least 50% likely, make a chest box that is grown by 15%. The nose,
-   eyes and ears make a head box. The ring on the head box is a headshot.
-3. **Read the colour.** The app averages the colour of a patch in the middle of that person's
-   chest and compares its hue with every player's scanned colour (within 28°). Reading the chest,
-   not the spot under the ring, means a headshot still knows who it hit.
-4. **Score it.** Confidence is half "how well the ring sits on the body" and half "how well the
-   colour matches". Under 0.6, the phone doesn't send a claim.
+1. **Camera picture.** LensTag's own camera code
+   ([`CameraEngine.kt`](app/android/app/src/main/kotlin/com/lenstag/lenstag/CameraEngine.kt)) shows
+   the picture and looks at it up to 12 times a second, less often when the phone gets hot. If
+   pictures stop coming, it starts the camera again by itself.
+2. **Find the people.** EfficientDet-Lite0 draws a box around each person and a small segmentation
+   model marks which pixels are their body
+   ([`PeopleFinder.kt`](app/android/app/src/main/kotlin/com/lenstag/lenstag/PeopleFinder.kt)). Every
+   other look is a close-up of the middle, so players far away are found too.
+3. **Know who it is.** The colours of their hair, face, shirt and legs are compared with every
+   player's scan ([`tracker.dart`](app/lib/vision/tracker.dart)). Once recognised, a person stays
+   locked to that player, with corner brackets and their name on screen.
+4. **Judge the shot.** It counts when the ring was on an opponent's body in the pictures from just
+   before to just after the trigger, so a slower phone gets the same chance.
 5. **Referee decides.** When you press **FIRE** the phone asks the server for a shot id, then
    sends `hit` with that id, the target, `head` or `body`, and the confidence. The server checks
    the [rules](#rules), takes the gun's damage and sends `tagged` to every phone.
@@ -275,13 +279,16 @@ the Android SDK, turn on USB debugging on the phone, then:
 ```bash
 cd app
 flutter pub get
-flutter test      # 26 tests: colour, head and chest aim, landscape camera maths, guns, Wi-Fi play
+flutter test      # whole-body hits, who was hit, scanning a friend, guns, Wi-Fi play, practice
 flutter run       # with the phone plugged in
 ```
 
-The pose model needs a real camera; it doesn't work with an emulator's fake one.
+Finding people needs a real camera; an emulator's fake one has nobody in it.
 
 ### 3. Run the app on iPhone
+
+Not tried on an iPhone yet. There the app uses the camera plugin and ML Kit's pose model, which
+sees one person at a time.
 
 Building for iPhone needs a Mac with **Xcode 15.3 or newer**. Minimum iOS is 15.0. The ML Kit
 plugin uses Swift Package Manager and needs two one-time steps in Xcode:
@@ -330,14 +337,15 @@ The same list is on the home screen.
 
 ```
 app/                   Flutter app for Android and iPhone
-  lib/vision/          colour maths, head and chest boxes, frame sampling, TargetScanner (camera + ML Kit)
+  lib/vision/          people in view, who they are, the shot judge, TargetScanner (the camera)
   lib/net/             GameClient (WebSocket, auto-rejoin) and room models
   lib/local/           Wi-Fi play: beacons, the referee and game server that run on the host phone
   lib/game/            gun specs and art settings, sound effects
   lib/widgets/         the animated gun (recoil, flash, cases), camera view
   lib/screens/         home, lobby and results, colour scan, game view
   assets/              gun pictures and sound effects, made for LensTag
-  test/                26 tests
+  test/                what a hit is, scans, guns, Wi-Fi play, practice
+  android/.../kotlin/  the camera and the person finder
 server/                Node.js + TypeScript referee
   src/game.ts          rooms and rules, with an injectable clock
   src/weapons.ts       the four guns and their calibres
@@ -355,19 +363,17 @@ docs/
 
 Things to check the first time it runs on real phones:
 
-- **Android speed.** Frames arrive as YUV_420_888 and are packed to NV21 in Dart. If the fps
-  counter on the game screen is under about 10, lower the camera resolution or move that step to
-  native code.
-- **Sideways camera.** The app is landscape only. On Android the frame rotation follows the way
-  the phone is turned; on iPhone it uses the sensor angle. If bodies aren't found with the phone
-  one way round, check `_rotationDegrees` in `lib/vision/target_scanner.dart`.
-- **Headshots.** Check that the ring on a face says **HEAD**, and that the right name still
-  shows (the colour is read from the chest).
+- **A long round.** Play five minutes with a lot of automatic fire. The picture should never stay
+  still. If it does, note whether it came back by itself, then hold the round arrow button beside
+  the shield bar to copy the camera log.
+- **Scans.** Scan yourself, then pick a friend's name and scan them. The bar should fill within a
+  few seconds, and the screen says what to do when it doesn't.
+- **Hits.** Brackets with the right name should sit on the scanned player. Shoot the head, chest,
+  arms and legs, near and across the field, then the wall beside them.
 - **Sound and fire rate.** Hold **FIRE** with the Hornet for a full magazine and check the shots
   don't lag and the count matches.
-- **Who was hit.** The look-matching thresholds in `identify` (`lib/vision/appearance.dart`) are
-  first guesses. Test two people in the same shirt, sun and shade, and selfie scans against
-  shots from across the field.
+- **Who was hit.** The limits in `PeopleTracker` (`app/lib/vision/tracker.dart`) were set on photos
+  with made-up light changes, not on phones. Test two people in the same shirt, and sun and shade.
 - **Enemy radar.** The signal-strength steps in `heatFor` (`lib/net/radar.dart`) need real
   phones; walls and pockets change Bluetooth a lot.
 - **Range.** Note the distance where tags stop working, and whether two people overlapping
@@ -379,7 +385,7 @@ Things to check the first time it runs on real phones:
 
 ## Roadmap
 
-- First play test with 4 to 6 friends, then tune the colour and pose thresholds.
+- First play test with 4 to 6 friends, then tune the recognition limits.
 - Hosted rooms for phones that aren't on the same Wi-Fi.
 - Bonjour discovery for iPhone, which needs Apple's permission to send Wi-Fi broadcasts.
 - Short replays of your best tag.

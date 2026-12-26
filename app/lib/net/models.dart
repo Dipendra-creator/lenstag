@@ -63,6 +63,7 @@ class RoomState {
   RoomState.fromJson(Map<String, dynamic> j)
     : code = j['code'] as String,
       hostId = j['hostId'] as String,
+      scanOthers = j['scanOthers'] == true,
       phase = Phase.values.byName(j['phase'] as String),
       timeLeftMs = (j['timeLeftMs'] as num).toInt(),
       scoreRed = ((j['score'] as Map)['red'] as num).toInt(),
@@ -76,6 +77,9 @@ class RoomState {
 
   final String code;
   final String hostId;
+
+  /// The phone running this Wi-Fi game can save a scan for another player.
+  final bool scanOthers;
   final Phase phase;
   final int timeLeftMs;
   final int scoreRed;

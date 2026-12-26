@@ -10,9 +10,12 @@ import 'radar.dart';
 /// room, for the "enemy nearby" hint. If Bluetooth is off, missing or not
 /// allowed, it quietly stays [available] = false and the hint isn't shown.
 class EnemyRadar extends ChangeNotifier {
-  EnemyRadar({required this.roomCode, required this.myId});
+  EnemyRadar({required this.roomCode, required this.myId, required this.others});
   final String roomCode;
   final String myId;
+
+  /// Ids of the other players in the room.
+  final List<String> others;
 
   final board = RadarBoard();
   bool available = false;
@@ -31,7 +34,7 @@ class EnemyRadar extends ChangeNotifier {
         advertiseData: AdvertiseDataCore(serviceUuid: radarUuid(roomCode, myId)),
         androidSettings: const AndroidAdvertiseSettings(
           advertiseSettings: AdvertiseSettings(
-            advertiseMode: AdvertiseMode.advertiseModeLowLatency,
+            advertiseMode: AdvertiseMode.advertiseModeBalanced,
             txPowerLevel: AdvertiseTxPower.advertiseTxPowerMedium,
             connectable: false,
             timeout: 0,
@@ -40,10 +43,13 @@ class EnemyRadar extends ChangeNotifier {
       );
       if (_stopped) return await stop();
       _sub = FlutterBluePlus.onScanResults.listen(_onResults, onError: (_) {});
+      // Listen only for this game's phones. Hearing every earbud and watch
+      // around keeps the phone busy and warm for nothing.
       await FlutterBluePlus.startScan(
+        withServices: [for (final id in others) Guid(radarUuid(roomCode, id))],
         continuousUpdates: true,
         removeIfGone: const Duration(seconds: 6),
-        androidScanMode: AndroidScanMode.lowLatency,
+        androidScanMode: AndroidScanMode.balanced,
       );
       if (_stopped) return await stop();
       available = true;

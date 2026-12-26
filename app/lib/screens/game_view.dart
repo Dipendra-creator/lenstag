@@ -14,12 +14,13 @@ import '../net/radar_ble.dart';
 import '../local/practice.dart';
 import '../widgets/practice_field.dart';
 import '../widgets/tac.dart';
-import '../vision/aim.dart';
-import '../vision/appearance.dart';
+import '../vision/people.dart';
 import '../vision/target_scanner.dart';
+import '../vision/tracker.dart';
 import '../widgets/camera_fill.dart';
 import '../widgets/color_swatch.dart';
 import '../widgets/gun_view.dart';
+import '../widgets/people_marks.dart';
 
 /// The round itself, in landscape: camera, centre ring, the gun in hand, gun
 /// slots on the left, ammo, reload and the trigger on the right.
@@ -55,7 +56,7 @@ class _FeedLine {
 }
 
 class _GameViewState extends State<GameView> {
-  late final TargetScanner _scanner = widget.scanner ?? TargetScanner();
+  late final TargetScanner _scanner = widget.scanner ?? TargetScanner(detect: widget.practice == null);
 
   /// "Enemy nearby", from Bluetooth. Off in previews, tests and practice.
   EnemyRadar? _radar;
@@ -94,6 +95,7 @@ class _GameViewState extends State<GameView> {
   @override
   void initState() {
     super.initState();
+    _syncRivals();
     _scanner.addListener(_refresh);
     _scanner.start();
     if (widget.practice != null) {
@@ -102,7 +104,14 @@ class _GameViewState extends State<GameView> {
     }
     final room = client.room, myId = client.playerId;
     if (widget.practice == null && widget.scanner == null && room != null && myId != null) {
-      _radar = EnemyRadar(roomCode: room.code, myId: myId)..addListener(_refresh);
+      _radar = EnemyRadar(
+        roomCode: room.code,
+        myId: myId,
+        others: [
+          for (final p in room.players)
+            if (p.id != myId) p.id,
+        ],
+      )..addListener(_refresh);
       _radar!.start();
     }
     _sfx.load();
@@ -124,6 +133,7 @@ class _GameViewState extends State<GameView> {
   /// A new room state from the server: our ammo count is the true one again.
   void _onState() {
     _shotsSinceState = 0;
+    _syncRivals();
     final me = client.me;
     if (me == null) return;
     if (_pendingWeapon == me.weapon) _pendingWeapon = null;
@@ -198,34 +208,35 @@ class _GameViewState extends State<GameView> {
     return room.weapon(_pendingWeapon ?? me.weapon);
   }
 
-  /// Who is under the ring right now, if anyone: an opponent who isn't frozen,
-  /// with a real person (chest or head) steadily under the ring, recognised
-  /// by how they look (Wi-Fi games) and the colour of their chest.
+  /// Tells the person tracker who is in the game and how they look.
+  void _syncRivals() {
+    final room = client.room, me = client.me;
+    if (room == null || me == null) return;
+    _scanner.tracker.rivals = [
+      for (final p in room.players)
+        if (p.id != me.id)
+          Rival(p.id, enemy: p.team != me.team, looks: client.looksOf(p), color: p.color, frozen: p.frozen),
+    ];
+  }
+
+  /// Who is under the ring right now, if it is an opponent who isn't frozen.
   ({PlayerState player, double confidence, bool head})? _currentTarget() {
     final practice = widget.practice;
     if (practice != null) return _practiceTarget(practice);
-    final room = client.room;
-    final me = client.me;
-    final r = _scanner.reading;
-    if (room == null || me == null || r.part == AimPart.none || !r.steady || !r.isFresh()) return null;
-    if (r.targetColor == null && r.seen == null) return null;
-    // Match against everyone, so a teammate is recognised (and not mistaken
-    // for the nearest opponent).
-    final match = identify(
-      chestColor: r.targetColor,
-      seen: r.seen,
-      candidates: [
-        for (final p in room.players)
-          if (p.id != me.id && (p.color != null || p.looks != null))
-            IdentityCandidate(p.id, color: p.color, appearance: p.looks),
-      ],
-    );
-    if (match == null) return null;
-    final target = room.player(match.id);
+    final frame = _scanner.frame;
+    final tracker = _scanner.tracker;
+    if (frame == null) return null;
+    final age = DateTime.now().difference(frame.takenAt).inMilliseconds;
+    if (age > math.max(500, tracker.gap.inMilliseconds * 3)) return null;
+    return _asTarget(tracker.onRing);
+  }
+
+  ({PlayerState player, double confidence, bool head})? _asTarget(RingTarget? hit) {
+    final room = client.room, me = client.me;
+    if (hit == null || room == null || me == null) return null;
+    final target = room.player(hit.playerId);
     if (target == null || target.team == me.team || target.frozen) return null;
-    final confidence = hitConfidence(pose: r.poseConfidence, color: match.score);
-    if (confidence < room.minConfidence) return null;
-    return (player: target, confidence: confidence, head: r.part == AimPart.head);
+    return (player: target, confidence: math.max(room.minConfidence, hit.confidence), head: hit.part == AimPart.head);
   }
 
   /// In practice: the bot under the crosshair, if any.
@@ -254,6 +265,26 @@ class _GameViewState extends State<GameView> {
     final target = room.player(aimed.bot.id);
     if (target == null || target.team == me.team) return null;
     return (player: target, confidence: 0.95, head: aimed.head);
+  }
+
+  /// What to write on a person the camera sees.
+  PersonMark _markFor(Track t) {
+    final p = t.playerId == null ? null : client.room?.player(t.playerId!);
+    if (p == null) return (name: null, color: Colors.white54, locked: false);
+    return (name: p.name, color: p.frozen ? const Color(0xFF9BE7FF) : teamColor(p.team), locked: true);
+  }
+
+  void _restartCamera() {
+    _show('Camera restarting');
+    _scanner.feed.restart().catchError((Object _) {});
+  }
+
+  /// Puts the camera's log on the clipboard, for a player who wants to send
+  /// it. Nothing is sent by itself, and there are no pictures in it.
+  Future<void> _copyLog() async {
+    final text = await _scanner.feed.log().catchError((Object e) => '$e');
+    await Clipboard.setData(ClipboardData(text: text));
+    _show('Camera log copied');
   }
 
   // ---- Trigger ----
@@ -299,7 +330,11 @@ class _GameViewState extends State<GameView> {
       }
       return;
     }
-    final locked = _currentTarget(); // judge the aim at the moment of the shot
+    // Judge the aim at the moment of the shot. The camera picture of that
+    // moment may still be on its way, so this can take a blink.
+    final aimed = widget.practice != null
+        ? Future.value(_currentTarget())
+        : _scanner.tracker.judge(now).then(_asTarget);
     _lastShot = now;
     _shotsSinceState++;
     _sfx.shot(gun.id);
@@ -311,6 +346,7 @@ class _GameViewState extends State<GameView> {
       if (shot.refused == 'empty') _sfx.play('empty');
       return;
     }
+    final locked = await aimed;
     if (locked == null) return; // a miss
     client.claimHit(shot.pulseId!, locked.player.id, locked.confidence, head: locked.head);
   }
@@ -366,7 +402,11 @@ class _GameViewState extends State<GameView> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          widget.backdrop ?? CameraFill(controller: _scanner.controller),
+          widget.backdrop ?? CameraFill(scanner: _scanner),
+          if (widget.practice == null)
+            IgnorePointer(
+              child: PeopleMarks(scanner: _scanner, nameOf: _markFor),
+            ),
           if (widget.practice != null && _look != null) ...[
             // Drag anywhere to look around (on top of turning the phone).
             GestureDetector(
@@ -419,7 +459,7 @@ class _GameViewState extends State<GameView> {
               child: _Crosshair(
                 color: target != null
                     ? (target.head ? headRed : teamColor(target.player.team))
-                    : _scanner.reading.bodyOnReticle
+                    : _scanner.tracker.personOnRing
                     ? Colors.white
                     : Colors.white60,
                 locked: target != null,
@@ -466,7 +506,14 @@ class _GameViewState extends State<GameView> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _ShieldBar(me: me, max: room.shieldMax),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _ShieldBar(me: me, max: room.shieldMax),
+                              const SizedBox(width: 6),
+                              _CameraButton(onTap: _restartCamera, onLongPress: _copyLog),
+                            ],
+                          ),
                           if (widget.practice != null) ...[
                             const SizedBox(height: 6),
                             RadarChip(heat: widget.practice!.heat, practice: true),
@@ -543,9 +590,16 @@ class _GameViewState extends State<GameView> {
                 ),
               ),
             ),
-          if (_scanner.error != null)
-            Center(
-              child: Text(_scanner.error!, style: const TextStyle(color: tacAlert)),
+          if (_scanner.error != null || _scanner.stopped)
+            Align(
+              alignment: const Alignment(0, -0.35),
+              child: _Pill(
+                edge: tacAlert,
+                child: Text(
+                  _scanner.error ?? 'Camera stopped. Starting it again...',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                ),
+              ),
             ),
           if (frozen)
             IgnorePointer(
@@ -580,6 +634,24 @@ class _GameViewState extends State<GameView> {
 }
 
 const headRed = Color(0xFFFF5A3C);
+
+/// Tap: start the camera again. Hold: copy its log.
+class _CameraButton extends StatelessWidget {
+  const _CameraButton({required this.onTap, required this.onLongPress});
+  final VoidCallback onTap, onLongPress;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: 'Restart camera',
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: const _Pill(child: Icon(Icons.sync, size: 20, color: tacMuted)),
+    ),
+  );
+}
 
 /// The centre ring. It tightens when it's on someone, and flashes a hit
 /// marker (red for a headshot) with the damage when a shot lands.

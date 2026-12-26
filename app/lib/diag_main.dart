@@ -8,6 +8,8 @@ import 'package:lenstag/game/sfx.dart';
 import 'package:lenstag/vision/target_scanner.dart';
 import 'package:lenstag/widgets/camera_fill.dart';
 
+const variant = String.fromEnvironment('VARIANT', defaultValue: 'camera+gun');
+
 void log(String s) => print('DIAG $s'); // ignore: avoid_print
 
 void main() {
@@ -53,25 +55,6 @@ class _DiagState extends State<Diag> {
 
   Future<void> _run() async {
     await Future<void>.delayed(const Duration(seconds: 3));
-    // 1. The scan screen's own switch: close one camera, open the other at once.
-    var front = true;
-    _open(front: front);
-    await Future<void>.delayed(const Duration(seconds: 8));
-    log('switch start frames=$_frames err=${_s!.error}');
-    for (var i = 0; i < 10; i++) {
-      _close();
-      front = !front;
-      _frames = 0;
-      _open(front: front);
-      await Future<void>.delayed(const Duration(seconds: 7));
-      final early = _frames;
-      _frames = 0;
-      await Future<void>.delayed(const Duration(seconds: 2));
-      log('switch $i front=$front first7s=$early next2s=$_frames err=${_s!.error}');
-    }
-    _close();
-    await Future<void>.delayed(const Duration(seconds: 3));
-
     // 2. A long round: camera and pose running, automatic gun firing.
     final sfx = Sfx();
     await sfx.load();
@@ -87,15 +70,15 @@ class _DiagState extends State<Diag> {
       last = n;
     });
     Timer.periodic(const Duration(milliseconds: 130), (_) {
-      if (DateTime.now().difference(t0).inSeconds % 10 < 6) {
+      if (variant.contains('gun') && DateTime.now().difference(t0).inSeconds % 10 < 6) {
         sfx.shot('falcon');
         shots++;
       }
     });
     _frames = 0;
-    for (var i = 0; i < 60; i++) {
+    for (var i = 0; i < 24; i++) {
       await Future<void>.delayed(const Duration(seconds: 10));
-      log('round t=${(i + 1) * 10}s frames=$_frames shots=$shots worstGapMs=$worst rssMB=${ProcessInfo.currentRss >> 20} err=${_s!.error}');
+      log('$variant t=${(i + 1) * 10}s frames=$_frames shots=$shots worstGapMs=$worst rssMB=${ProcessInfo.currentRss >> 20} err=${_s!.error}');
       _frames = 0;
       worst = 0;
     }

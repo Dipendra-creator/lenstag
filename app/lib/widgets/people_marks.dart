@@ -23,7 +23,7 @@ class PeopleMarks extends StatelessWidget {
     painter: _MarksPainter(
       [
         for (final t in scanner.tracker.tracks)
-          if (t.sightings >= 2) (box: t.box, mark: nameOf(t)),
+          if (t.sightings >= 2) (box: t.box, searched: t.person.aspect, mark: nameOf(t)),
       ],
       scanner.feed.aspect,
       mirrored,
@@ -33,14 +33,14 @@ class PeopleMarks extends StatelessWidget {
 
 class _MarksPainter extends CustomPainter {
   _MarksPainter(this.people, this.aspect, this.mirrored);
-  final List<({Box box, PersonMark mark})> people;
+  final List<({Box box, double searched, PersonMark mark})> people;
   final double aspect;
   final bool mirrored;
 
   @override
   void paint(Canvas canvas, Size size) {
     for (final p in people) {
-      final r = onScreen(p.box, size, aspect, mirrored: mirrored);
+      final r = onScreen(p.box, size, aspect, searched: p.searched, mirrored: mirrored);
       final len = (r.shortestSide * 0.22).clamp(8.0, 34.0);
       final path = Path();
       for (final (x, y, dx, dy) in [

@@ -225,7 +225,7 @@ class CameraEngine(
         facing = rotation
 
         val previewBuilder = Preview.Builder()
-            .setResolutionSelector(wide(1280, 720))
+            .setResolutionSelector(whole(1280, 960))
             .setTargetRotation(rotation)
         Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(
             object : CameraCaptureSession.CaptureCallback() {
@@ -238,7 +238,7 @@ class CameraEngine(
         newPreview.setSurfaceProvider(activity.mainExecutorCompat()) { request -> giveSurface(request, target) }
 
         val newAnalysis = ImageAnalysis.Builder()
-            .setResolutionSelector(wide(640, 360))
+            .setResolutionSelector(whole(640, 480))
             .setTargetRotation(rotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
@@ -260,8 +260,12 @@ class CameraEngine(
         applyZoom()
     }
 
-    private fun wide(w: Int, h: Int) = ResolutionSelector.Builder()
-        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+    /**
+     * The sensor's own 4:3 shape, for what is shown and for what is searched. Asked for 16:9, some cameras give
+     * the two different shapes, cut from different places, and then a shot isn't checked where the screen aims.
+     */
+    private fun whole(w: Int, h: Int) = ResolutionSelector.Builder()
+        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
         .setResolutionStrategy(
             ResolutionStrategy(Size(w, h), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
         )
@@ -282,6 +286,7 @@ class CameraEngine(
             if (target === texture) {
                 turnNeeded = info.rotationDegrees
                 pictureSize = request.resolution
+                note("shows ${pictureSize.width}x${pictureSize.height}, turned ${info.rotationDegrees}")
                 sendPicture()
             }
         }
@@ -312,7 +317,7 @@ class CameraEngine(
     }
 
     private var turnNeeded = 0
-    private var pictureSize = Size(1280, 720)
+    private var pictureSize = Size(1280, 960)
 
     /** Tells Dart the picture's size and how far to turn it so it is the right way up. */
     private fun sendPicture() {
@@ -442,6 +447,7 @@ class CameraEngine(
                     part.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
                     part.renameTo(java.io.File(activity.filesDir, "look.jpg"))
                 }
+                if (looks == 0) note("searches ${picture.width}x${picture.height}")
                 // Every other look is a close-up of the middle, for players far away. Someone near fills the
                 // whole picture, so then the close-up would only see part of them.
                 val closeUp = !front && !someoneNear && looks % 2 == 1

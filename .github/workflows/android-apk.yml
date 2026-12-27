@@ -9,10 +9,14 @@
 # Android emulators at several versions (8.0, 11, 14 and 15). If the app
 # closes on any of them, nothing is released.
 #
-# Only the repository's own GITHUB_TOKEN is used. The APK is signed with the
-# build machine's throwaway debug key, so it installs on any Android phone
-# that allows apps from outside the Play Store. It is a test build, not a
-# Play Store build.
+# With these secrets the APK is signed with LensTag's own key, so each version
+# installs over the one before:
+#   ANDROID_KEYSTORE_BASE64    the keystore file as base64 text
+#   ANDROID_KEYSTORE_PASSWORD  its password (the key inside has the same one)
+#   ANDROID_KEY_ALIAS          the key's name in it
+# Without them it is signed with the build machine's throwaway debug key, a
+# new one each time, and the old app must be uninstalled first. Either way it
+# is for phones that allow apps from outside the Play Store.
 name: Android APK
 
 on:
@@ -70,7 +74,18 @@ jobs:
           flutter test
 
       - name: Build the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          LENSTAG_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LENSTAG_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          LENSTAG_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export LENSTAG_KEYSTORE="$RUNNER_TEMP/lenstag.keystore"
+            trap 'rm -f "$LENSTAG_KEYSTORE"' EXIT
+            (umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$LENSTAG_KEYSTORE")
+            echo "Signing with LensTag's own key"
+          fi
           name="${TAG#v}"
           [ "$name" = main ] && name="0.0.0"
           flutter build apk --release --build-name "$name" --build-number "${{ github.run_number }}"
@@ -153,6 +168,6 @@ jobs:
           body: |
             Android test build of LensTag. Before this release was made, the APK was installed and opened on Android emulators running Android 8.0, 11, 14 and 15.
 
-            **Install:** download `lenstag-${{ env.TAG }}.apk` on your Android phone, open it, and allow installs from this source when Android asks. If an older LensTag is installed and the update won't install, uninstall the old one first (each build is signed with a fresh test key).
+            **Install:** download `lenstag-${{ env.TAG }}.apk` on your Android phone, open it, and allow installs from this source when Android asks. If an older LensTag is installed and the update won't install, uninstall the old one first (older builds were each signed with a fresh test key).
 
             **Play:** phones on the same Wi-Fi find each other by themselves. Phones on different networks can tap **Play online**, which uses the LensTag server at `wss://lenstag.revvlabs.tech`. Hold the phone sideways.

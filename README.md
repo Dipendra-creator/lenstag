@@ -36,9 +36,9 @@ back, so guns, damage, freezing, the radar and the results can all be tried with
 </div>
 
 > [!NOTE]
-> LensTag is an early prototype and a working name. The server and the app's maths are tested,
-> but the app hasn't been played on real phones yet. [Testing with friends](#testing-with-friends)
-> lists what to check first.
+> LensTag is an early prototype and a working name. It has been tried on real phones and works
+> fairly well so far, with some faults still to fix. [Testing with friends](#testing-with-friends)
+> lists what to check.
 
 <p align="center">
   <img src="docs/media/screens/hud-falcon.png" alt="The game screen held sideways, seen from behind the Falcon rifle: its barrel points at the ring in the middle and fires with a muzzle flash; shield and score at the top, four gun slots on the left, ammo count, SCOPE, reload and FIRE buttons on the right" width="100%">
@@ -361,7 +361,7 @@ docs/
 
 ## Testing with friends
 
-Things to check the first time it runs on real phones:
+Things to check on real phones:
 
 - **A long round.** Play five minutes with a lot of automatic fire. The picture should never stay
   still. If it does, note whether it came back by itself, then hold the round arrow button beside

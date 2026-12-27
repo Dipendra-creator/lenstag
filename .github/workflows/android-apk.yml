@@ -136,6 +136,16 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && !inputs.publish
         run: echo "Built and launch-checked; not publishing."
 
+      - uses: actions/checkout@v4
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+
+      - name: Use this version's own notes, when it has them
+        id: notes
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        run: |
+          f="docs/releases/$TAG.md"
+          if [ -f "$f" ]; then echo "file=$f" >> "$GITHUB_OUTPUT"; fi
+
       - uses: actions/download-artifact@v4
         if: github.event_name != 'workflow_dispatch' || inputs.publish
         with:
@@ -150,6 +160,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: LensTag ${{ env.TAG }}
           files: dist/*
+          # Empty when there is no notes file; then the text below is used.
+          body_path: ${{ steps.notes.outputs.file }}
           body: |
             Android test build of LensTag. Before this release was made, the APK was installed and opened on Android emulators running Android 8.0, 11, 14 and 15.
 
